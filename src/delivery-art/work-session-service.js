@@ -486,7 +486,7 @@ export function createDeliveryArtWorkSessionService({
     }
     const workItemId = normalizeWorkItemId(target);
     const session = store.readByAlias(workItemId);
-    if (!session || !session.covered_work_item_ids.includes(workItemId) ||
+    if (!session || session.state === "closed" || !session.covered_work_item_ids.includes(workItemId) ||
         session.session_id !== source?.session_id || session.landing_unit.base_commit !== source.base_commit) {
       throw new DeliveryArtWorkSessionServiceError("project_source_session_changed",
         "The saved project does not match the current authorized source session.", { statusCode: 409 });

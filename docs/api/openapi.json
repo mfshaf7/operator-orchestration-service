@@ -25949,6 +25949,443 @@
         }
       }
     },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime": {
+      "get": {
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "operationId": "readDeliveryProjectRuntime",
+        "summary": "Read the admitted runtime and history",
+        "description": "Read the exact admitted setup, command revision, and bounded run history for a Delivery Work Session, including compatible retained runs after graduation.",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The Delivery work item bound to this runtime."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current owner result for the exact admitted scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrototypeProjectRuntimeOverview"
+                },
+                "example": {
+                  "project_ref": "project:example",
+                  "setup": {
+                    "recipe_id": "static",
+                    "configuration_revision": "project-setup:example:1"
+                  },
+                  "revision": 1,
+                  "records": [
+                    {
+                      "acknowledgement": {
+                        "command_id": "saved-runtime:example",
+                        "operation_id": "project-operation:example",
+                        "scope_revision": 1,
+                        "accepted_at": "2026-11-28T08:00:00Z",
+                        "snapshot": {
+                          "snapshot_id": "project-source:example",
+                          "manifest_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                        }
+                      },
+                      "status": "building",
+                      "source_revision": "saved-draft:4",
+                      "source_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "configuration_revision": "project-setup:example:1",
+                      "observation": {
+                        "state": "building",
+                        "observed_at": "2026-11-28T08:00:01Z"
+                      },
+                      "last_observation": null
+                    }
+                  ],
+                  "before": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller or operator is not admitted."
+          },
+          "404": {
+            "description": "The selected source request or original command is unavailable."
+          },
+          "409": {
+            "description": "The current setup or saved source cannot satisfy the requested action."
+          },
+          "503": {
+            "description": "The shared runtime connection is unavailable."
+          }
+        }
+      }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/run": {
+      "post": {
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "operationId": "runDeliverySavedProject",
+        "summary": "Run the explicitly saved project revision",
+        "description": "Bind a command to the open Delivery Work Session, its exact acknowledged draft, and the current Platform-admitted setup before dispatch.",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The Delivery work item bound to this runtime."
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Current owner result for the exact admitted scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrototypeProjectRuntimeCommand"
+                },
+                "example": {
+                  "acknowledgement": {
+                    "command_id": "saved-runtime:example",
+                    "operation_id": "project-operation:example",
+                    "scope_revision": 1,
+                    "accepted_at": "2026-11-28T08:00:00Z",
+                    "snapshot": {
+                      "snapshot_id": "project-source:example",
+                      "manifest_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    }
+                  },
+                  "status": "building",
+                  "source_revision": "saved-draft:4",
+                  "source_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configuration_revision": "project-setup:example:1",
+                  "observation": {
+                    "state": "building",
+                    "observed_at": "2026-11-28T08:00:01Z"
+                  },
+                  "last_observation": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller or operator is not admitted."
+          },
+          "404": {
+            "description": "The selected source request or original command is unavailable."
+          },
+          "409": {
+            "description": "The current setup or saved source cannot satisfy the requested action."
+          },
+          "503": {
+            "description": "The shared runtime connection is unavailable."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "command_id",
+                  "expected_revision",
+                  "source_revision",
+                  "source_digest",
+                  "configuration_revision"
+                ],
+                "properties": {
+                  "command_id": {
+                    "type": "string"
+                  },
+                  "expected_revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "source_revision": {
+                    "type": "string"
+                  },
+                  "source_digest": {
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$"
+                  },
+                  "configuration_revision": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "command_id": "saved-runtime:example",
+                "expected_revision": 0,
+                "source_revision": "saved-draft:4",
+                "source_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "configuration_revision": "project-setup:example:1"
+              }
+            }
+          },
+          "description": "The operator-confirmed exact saved draft and setup from the current project overview."
+        }
+      }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/commands/{command_id}": {
+      "get": {
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "operationId": "readDeliveryProjectRuntimeCommand",
+        "summary": "Read the original project command",
+        "description": "Read its retained acknowledgement and last owner observation without dispatch.",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The Delivery work item bound to this runtime."
+          },
+          {
+            "name": "command_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current owner result for the exact admitted scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrototypeProjectRuntimeCommand"
+                },
+                "example": {
+                  "acknowledgement": {
+                    "command_id": "saved-runtime:example",
+                    "operation_id": "project-operation:example",
+                    "scope_revision": 1,
+                    "accepted_at": "2026-11-28T08:00:00Z",
+                    "snapshot": {
+                      "snapshot_id": "project-source:example",
+                      "manifest_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    }
+                  },
+                  "status": "building",
+                  "source_revision": "saved-draft:4",
+                  "source_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configuration_revision": "project-setup:example:1",
+                  "observation": {
+                    "state": "building",
+                    "observed_at": "2026-11-28T08:00:01Z"
+                  },
+                  "last_observation": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller or operator is not admitted."
+          },
+          "404": {
+            "description": "The selected source request or original command is unavailable."
+          },
+          "409": {
+            "description": "The current setup or saved source cannot satisfy the requested action."
+          },
+          "503": {
+            "description": "The shared runtime connection is unavailable."
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "operationId": "reconcileDeliveryProjectRuntimeCommand",
+        "summary": "Continue or observe the original project command",
+        "description": "Reconcile the original command. A command issued before graduation can report an existing Platform operation. An undispatched predecessor command cannot start a run from Delivery.",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The Delivery work item bound to this runtime."
+          },
+          {
+            "name": "command_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current owner result for the exact admitted scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrototypeProjectRuntimeCommand"
+                },
+                "example": {
+                  "acknowledgement": {
+                    "command_id": "saved-runtime:example",
+                    "operation_id": "project-operation:example",
+                    "scope_revision": 1,
+                    "accepted_at": "2026-11-28T08:00:00Z",
+                    "snapshot": {
+                      "snapshot_id": "project-source:example",
+                      "manifest_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    }
+                  },
+                  "status": "building",
+                  "source_revision": "saved-draft:4",
+                  "source_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configuration_revision": "project-setup:example:1",
+                  "observation": {
+                    "state": "building",
+                    "observed_at": "2026-11-28T08:00:01Z"
+                  },
+                  "last_observation": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller or operator is not admitted."
+          },
+          "404": {
+            "description": "The selected source request or original command is unavailable."
+          },
+          "409": {
+            "description": "The current setup or saved source cannot satisfy the requested action."
+          },
+          "503": {
+            "description": "The shared runtime connection is unavailable."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "No replacement source or setup values are supplied.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "additionalProperties": false,
+                "properties": {}
+              },
+              "example": {}
+            }
+          }
+        }
+      }
+    },
     "/v1/prototype-source-requests/{request_id}/project-runtime": {
       "get": {
         "tags": [
