@@ -201,15 +201,24 @@ export function createSavedProjectRuntimeCommands({
     return entry;
   }
 
-  function matchesSelection(record, selection) {
-    return !selection || (record.scope_digest === scopeIdentity(selection.scope) &&
-      record.request.project_ref === selection.project_ref &&
-      canonicalDigest(record.subject) === canonicalDigest(selection.subject));
+  function matchesProject(record, selection) {
+    return record.request.project_ref === selection.project_ref &&
+      canonicalDigest(record.scope) === canonicalDigest(selection.scope);
+  }
+
+  function matchesSubject(record, selection) {
+    return canonicalDigest(record.subject) === canonicalDigest(selection.subject);
+  }
+
+  function canReadRun(record, selection) {
+    return !selection || (matchesProject(record, selection) &&
+      (matchesSubject(record, selection) ||
+        (record.subject.kind === "prototype" && selection.subject.kind === "delivery")));
   }
 
   function read(input) {
     const { record } = original(input);
-    if (!matchesSelection(record, input.selection)) fail(404, "command_not_found", "No original command was admitted for this project.");
+    if (!canReadRun(record, input.selection)) fail(404, "command_not_found", "No original command was admitted for this project.");
     return project(record);
   }
 
@@ -228,8 +237,7 @@ export function createSavedProjectRuntimeCommands({
       }
       cursor -= 1;
       if (record.caller_id !== callerId || record.operator_id !== operatorId ||
-          record.request?.project_ref !== selection.project_ref ||
-          canonicalDigest(record.subject) !== canonicalDigest(selection.subject)) continue;
+          !canReadRun(record, selection)) continue;
       const entry = original({ callerId, operatorId, commandId: record.command_id });
       records.push(project(entry.record));
     }
@@ -239,8 +247,15 @@ export function createSavedProjectRuntimeCommands({
   async function advance(input) {
     return tx.withLock(`command:${input.commandId}`, async () => {
       const { file, record } = original(input);
-      if (!matchesSelection(record, input.selection)) fail(404, "command_not_found", "No original command was admitted for this project.");
+      if (!canReadRun(record, input.selection)) fail(404, "command_not_found", "No original command was admitted for this project.");
       if (record.dispatch === "superseded") return project(record);
+      if (record.dispatch === "retained" && input.selection && !matchesSubject(record, input.selection)) {
+        // The accepted source intent belongs to the predecessor. Handoff can
+        // inspect or reconcile an existing effect, but can never start this one.
+        record.dispatch = "superseded";
+        tx.write(file, record);
+        return project(record);
+      }
       const payload = {
         command_id: record.request.command_id, project_ref: record.request.project_ref, operation_id: record.operation_id,
         scope: record.scope, scope_digest: record.scope_digest, scope_revision: record.scope_revision, snapshot: record.snapshot,

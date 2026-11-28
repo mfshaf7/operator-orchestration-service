@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
+import { normalizeWorkItemId } from "../delivery-art/work-session.js";
 import { HttpError } from "../errors.js";
 import { projectSourceSnapshotSchema } from "./contracts.js";
 import { createProjectRuntimeCommands } from "./source-commands.js";
@@ -25,6 +26,7 @@ function admittedBindings(raw) {
       if (!recordKeys(binding, ["scope", "subject", "project_ref"]) ||
           !recordKeys(subject, ["kind", "ref"]) || !["prototype", "delivery"].includes(subject.kind) ||
           typeof subject.ref !== "string" || !identifier.test(subject.ref) ||
+          (subject.kind === "delivery" && normalizeWorkItemId(subject.ref) !== subject.ref) ||
           typeof binding.project_ref !== "string" || !identifier.test(binding.project_ref) ||
           !projectSourceSnapshotSchema.scope(binding.scope)) throw new TypeError();
       const key = `${subject.kind}:${subject.ref}`;
@@ -41,8 +43,9 @@ function admittedBindings(raw) {
 export function createProjectRuntime({ root, rawBindings, prototype, delivery, provider, operatorBindings }) {
   if (!rawBindings?.trim()) return null;
   const bindings = admittedBindings(rawBindings);
-  const prototypeProjects = new Map([...bindings.values()].filter(binding => binding.subject.kind === "prototype")
-    .map(binding => [binding.subject.ref, binding]));
+  const subjects = new Map([...bindings.values()].map(binding => [
+    `${binding.subject.kind}:${binding.subject.ref}`, binding,
+  ]));
 
   function authorizedOperator(callerId, operatorId) {
     if (!operatorId || operatorBindings[callerId] !== operatorId) {
@@ -73,16 +76,31 @@ export function createProjectRuntime({ root, rawBindings, prototype, delivery, p
     platform: { submit: provider.submitProjectRuntime, read: provider.readProjectRuntime },
   });
 
-  async function selectPrototype({ callerId, operatorId, requestId }) {
+  async function selectProject({ callerId, operatorId, requestId, workItemId: inputWorkItemId }, { startingRun = false } = {}) {
     authorizedOperator(callerId, operatorId);
+    if (inputWorkItemId !== undefined) {
+      if (requestId !== undefined) throw unavailable();
+      let workItemId;
+      try { workItemId = normalizeWorkItemId(inputWorkItemId); } catch { throw unavailable(); }
+      const selection = subjects.get(`delivery:${workItemId}`);
+      if (!selection || !delivery?.read) throw unavailable();
+      const session = await delivery.read({ callerId, operatorId, workItemId });
+      const active = session?.state !== "closed" && session?.session_id && session.covered_work_item_ids?.includes(workItemId);
+      const closed = session?.state === "closed" && session.cleanup_receipt?.closed_by === operatorId;
+      if (!active && !closed) throw unavailable();
+      if (startingRun && closed) {
+        throw new HttpError(409, "project_runtime_source_session_closed", "Open an authorized Work Session before starting a new run.");
+      }
+      return selection;
+    }
     const request = await prototype?.read({ callerId, operatorId, requestId });
-    const selection = prototypeProjects.get(requestId);
+    const selection = subjects.get(`prototype:${requestId}`);
     if (!request?.session_id || request.source_request?.owner_preparation || !selection) throw unavailable();
     return selection;
   }
 
   async function overview(input) {
-    const selection = await selectPrototype(input);
+    const selection = await selectProject(input);
     const setup = await resolveSetup({ ...input, projectRef: selection.project_ref });
     const limit = input.limit ?? 20;
     const before = input.before ?? null;
@@ -95,7 +113,7 @@ export function createProjectRuntime({ root, rawBindings, prototype, delivery, p
   }
 
   async function run(input) {
-    const selection = await selectPrototype(input);
+    const selection = await selectProject(input, { startingRun: true });
     if (!recordKeys(input.command, ["command_id", "expected_revision", "source_revision", "source_digest", "configuration_revision"])) {
       throw new HttpError(400, "project_runtime_command_invalid", "Run requires the exact saved source and reviewed setup.");
     }
@@ -105,8 +123,12 @@ export function createProjectRuntime({ root, rawBindings, prototype, delivery, p
   }
 
   async function reconcile(input, advance = false) {
-    const selection = await selectPrototype(input);
+    const selection = await selectProject(input);
     if (typeof input.commandId !== "string" || !identifier.test(input.commandId)) throw missing();
+    if (selection.subject.kind === "delivery") {
+      // Platform must still admit this custody before Delivery can reconcile inherited runs.
+      await resolveSetup({ ...input, projectRef: selection.project_ref });
+    }
     return commands[advance ? "advance" : "read"]({ ...input, selection });
   }
 

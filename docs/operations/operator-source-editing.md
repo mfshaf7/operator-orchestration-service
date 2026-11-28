@@ -186,6 +186,21 @@ source and setup identity before accepting an observation, and presents an
 unknown result separately from any previously observed result. A stale
 revision or a changed command ID binding requires an explicit current review.
 
+For Delivery, open the Work Session for the exact admitted work item before
+using the shared project runtime. Save the draft first. Run requires that
+acknowledged source revision, the current Platform setup, and authorized
+source access to the matching Work Session. A compatible handoff from
+Prototype keeps the same private setup and run journal when Platform approves
+the Delivery subject for the same project, repository, app and dependency
+roots, environment, and custody.
+
+After handoff, use the original command to reconcile an already dispatched
+run. A retained Prototype command that never dispatched cannot start from
+Delivery. After closing a Delivery Work Session, its operator can still read
+the admitted project's history and check original operations. Closing the
+session does not remove runtime data or stop the project. Use the Platform
+runtime controls for those operations.
+
 Keep the new runtime path out of the live Console until the approved Platform
 setup and snapshot consumer, isolated cross-owner rehearsal, and final
 activation review are complete. Use the existing source editor and preview

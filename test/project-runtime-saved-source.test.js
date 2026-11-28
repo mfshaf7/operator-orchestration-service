@@ -7,8 +7,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import test from "node:test";
 
+import { createApp } from "../src/app.js";
+import { loadConfig } from "../src/config.js";
 import { canonicalDigest } from "../src/delivery-art/canonical-json.js";
 import { captureSavedProjectSource } from "../src/project-runtime/saved-source.js";
 import { createProjectRuntimeCommands } from "../src/project-runtime/source-commands.js";
@@ -303,44 +306,76 @@ test("the acknowledged draft traverses the real source executor and survives a l
   assert.equal(sends, 1);
 });
 
-test("Prototype composition reads the admitted setup and reconciles one exact saved run", async t => {
+test("Delivery reuses an admitted Prototype setup and retains original runs across source closure", async t => {
   const f = fixture(t);
   const subject = { kind: "prototype", ref: "prototype-request:one" };
   const binding = { project_ref: "project:site", subject, scope: f.command.scope };
   const second = { project_ref: "project:other", subject: { kind: "prototype", ref: "prototype-request:other" },
     scope: { ...binding.scope, project_custody_ref: "custody:other" } };
-  const identity = { callerId: "console", operatorId: "operator:a", requestId: subject.ref };
+  const identity = { callerId: "governance-operations-console", operatorId: "operator:a", requestId: subject.ref };
   const selected = savedDraft(f.command, [{ path: "apps/site/index.txt", action: "replace",
     content: "the acknowledged Prototype draft\n", expected_digest: hash("\uFEFFbase\r\n") }]);
   const readySetup = { ...binding, setup: f.command.setup, limits: { max_files: 80, max_bytes: 2_000_000 } };
+  const workItemId = "work-item-42";
+  const deliveryIdentity = { callerId: identity.callerId, operatorId: identity.operatorId, workItemId };
+  const executionBinding = { ...binding, subject: { kind: "delivery", ref: workItemId } };
+  const deliverySaved = savedDraft({
+    ...f.command, source: { ...f.command.source, session_id: "source-session:delivery" },
+  }, [{ path: "apps/site/index.txt", action: "replace",
+    content: "the acknowledged Delivery draft\n", expected_digest: hash("\uFEFFbase\r\n") }]);
+  const draft = saved => ({ operator_draft: true, session_id: saved.source.session_id,
+    revision: saved.saved.revision, digest: saved.source.change_set_digest, change_set: saved.saved.change_set });
+  const capture = saved => ({ selection }) => captureSavedProjectSource({ ...saved,
+    commandId: selection.command_id, scope: selection.scope, source: selection.source,
+    setup: selection.setup, limits: selection.limits });
   let currentSetup = readySetup;
-  let effect = null;
-  let submissions = 0;
-  const runtime = createProjectRuntime({
-    root: f.root, rawBindings: JSON.stringify([binding, second]),
-    operatorBindings: { console: "operator:a" },
+  let leaseCurrent = true;
+  let deliveryClosed = false;
+  let coveredWorkItems = [workItemId];
+  const operations = new Map();
+  const withLease = (_input, operation) => {
+    if (!leaseCurrent) throw new HttpError(403, "lease_expired", "The source lease is closed.");
+    return operation();
+  };
+  const service = (bindings, operatorId = identity.operatorId) => createProjectRuntime({
+    root: f.root, rawBindings: JSON.stringify(bindings),
+    operatorBindings: { [identity.callerId]: operatorId },
     prototype: {
       read: ({ requestId }) => ({ session_id: selected.source.session_id, request_id: requestId, source_request: {} }),
-      draft: () => ({ operator_draft: true, session_id: selected.source.session_id, revision: selected.saved.revision,
-        digest: selected.source.change_set_digest, change_set: selected.saved.change_set }),
-      captureProjectRuntimeSource: ({ selection }) => captureSavedProjectSource({ ...selected,
-        commandId: selection.command_id, scope: selection.scope, source: selection.source,
-        setup: selection.setup, limits: selection.limits }),
-      withAuthorizedProjectSource: (_input, operation) => operation(),
+      draft: () => draft(selected),
+      captureProjectRuntimeSource: capture(selected),
+      withAuthorizedProjectSource: withLease,
+    },
+    delivery: {
+      read: args => {
+        assert.deepEqual(args, { ...deliveryIdentity, operatorId });
+        return deliveryClosed
+          ? { state: "closed", cleanup_receipt: { closed_by: identity.operatorId } }
+          : { state: "source-work", session_id: deliverySaved.source.session_id, covered_work_item_ids: coveredWorkItems };
+      },
+      readRealizationSource: args => {
+        assert.deepEqual(args, { ...deliveryIdentity, kind: "draft" });
+        return draft(deliverySaved);
+      },
+      captureProjectRuntimeSource: capture(deliverySaved),
+      withAuthorizedProjectSource: withLease,
     },
     provider: {
       readProjectRuntimeSetup: () => currentSetup,
       submitProjectRuntime: async command => {
-        submissions++;
-        effect = { command_id: command.command_id, operation_id: command.operation_id, scope_digest: command.scope_digest,
+        assert.equal(operations.has(command.operation_id), false);
+        operations.set(command.operation_id, {
+          command_id: command.command_id, operation_id: command.operation_id, scope_digest: command.scope_digest,
           configuration_revision: command.setup.configuration_revision, manifest_digest: command.snapshot.manifest_digest,
           state: "ready", observed_at: "2026-11-28T09:00:00.000Z",
-          instance_ref: "instance:site", owner_receipt_ref: "receipt:site" };
+          instance_ref: "instance:site", owner_receipt_ref: "receipt:site",
+        });
         throw new Error("lost response after owner dispatch");
       },
-      readProjectRuntime: async () => effect,
+      readProjectRuntime: async ({ operation_id }) => operations.get(operation_id),
     },
   });
+  const runtime = service([binding, second]);
   await assert.rejects(runtime.overview({ ...identity, operatorId: "operator:other" }), { code: "project_runtime_operator_forbidden" });
   assert.deepEqual(await runtime.overview(identity), { project_ref: binding.project_ref, setup: f.command.setup,
     revision: 0, records: [], before: null });
@@ -352,7 +387,7 @@ test("Prototype composition reads the admitted setup and reconciles one exact sa
   currentSetup = { ...readySetup, scope: second.scope };
   await assert.rejects(runtime.overview(identity), { code: "project_runtime_setup_mismatch" });
   currentSetup = readySetup;
-  assert.equal(submissions, 0);
+  assert.equal(operations.size, 0);
 
   const first = await runtime.run({ ...identity, command });
   assert.equal(first.status, "unknown");
@@ -363,9 +398,88 @@ test("Prototype composition reads the admitted setup and reconciles one exact sa
     hash("the acknowledged Prototype draft\n"));
   await assert.rejects(runtime.reconcile({ ...commandKey, requestId: second.subject.ref }, true),
     { code: "project_runtime_command_not_found" });
-  const recovered = await runtime.reconcile(commandKey, true);
-  assert.equal(recovered.status, "ready");
-  assert.equal(submissions, 1);
-  assert.deepEqual((await runtime.overview({ ...identity, limit: 1 })).records, [recovered]);
+  leaseCurrent = false;
+  const pending = { ...command, command_id: "run:prototype-undispatched", expected_revision: 1 };
+  await assert.rejects(runtime.run({ ...identity, command: pending }), { code: "lease_expired" });
+  assert.equal((await runtime.reconcile({ ...identity, commandId: pending.command_id })).status, "acknowledged");
   assert.deepEqual((await runtime.overview({ ...identity, before: 1 })).records, []);
+
+  // Restart with the Platform-reviewed Delivery binding. The private setup
+  // and command journal remain in their original directories.
+  const delivery = service([executionBinding, second]);
+  const callerSecret = "runtime-test-console";
+  const app = createApp({
+    config: loadConfig({
+      CALLER_ALLOWED_IDS: identity.callerId,
+      CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [identity.callerId]: callerSecret }),
+      OOS_DELIVERY_WORK_SESSION_CALLER_OPERATOR_BINDINGS_JSON: JSON.stringify({ [identity.callerId]: identity.operatorId }),
+    }),
+    platformOperationService: { projectRuntime: delivery },
+  });
+  async function request(suffix, { method = "GET", body, operatorId = identity.operatorId } = {}) {
+    const input = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+    Object.assign(input, {
+      url: `/v1/delivery-work-items/${workItemId}/work-session/project-runtime${suffix}`,
+      method,
+      headers: { "x-oos-caller-id": identity.callerId, "x-oos-caller-secret": callerSecret,
+        "x-oos-operator-id": operatorId, "content-type": "application/json" },
+    });
+    let status;
+    let result;
+    await app(input, {
+      writeHead(code) { status = code; },
+      end(value) { result = JSON.parse(value); },
+    });
+    return { status, result };
+  }
+  await assert.rejects(delivery.overview(deliveryIdentity), { code: "project_runtime_setup_mismatch" });
+  currentSetup = { ...readySetup, subject: executionBinding.subject };
+  coveredWorkItems = ["work-item-43"];
+  await assert.rejects(delivery.overview(deliveryIdentity), { code: "project_runtime_setup_unavailable" });
+  coveredWorkItems = [workItemId];
+  const history = await delivery.overview(deliveryIdentity);
+  assert.equal(history.revision, 2);
+  assert.deepEqual(history.setup, f.command.setup);
+  assert.deepEqual(history.records.map(run => run.acknowledgement.command_id), [pending.command_id, command.command_id]);
+  assert.deepEqual(await request(""), { status: 200, result: history });
+  assert.equal((await request("", { operatorId: "operator:b" })).status, 403);
+  const deliveryCommandKey = { ...deliveryIdentity, commandId: command.command_id };
+  const res = await request(`/commands/${encodeURIComponent(command.command_id)}`, { method: "POST", body: {} });
+  assert.equal(res.status, 200);
+  const recovered = res.result;
+  assert.equal(recovered.status, "ready");
+  assert.deepEqual(recovered.acknowledgement, first.acknowledgement);
+  assert.equal(recovered.source_digest, first.source_digest);
+  const retired = await delivery.reconcile({ ...deliveryIdentity, commandId: pending.command_id }, true);
+  assert.equal(retired.status, "stale");
+  assert.equal(operations.size, 1);
+  assert.deepEqual((await delivery.overview({ ...deliveryIdentity, before: 2 })).records, [recovered]);
+
+  // A changed repository identity cannot claim the old commands, even with
+  // the same storage key and project reference.
+  const different = { ...executionBinding, scope: { ...executionBinding.scope, repository_id: 456 } };
+  currentSetup = { ...currentSetup, scope: different.scope };
+  const changed = service([different, second]);
+  assert.deepEqual((await changed.overview(deliveryIdentity)).records, []);
+  await assert.rejects(changed.reconcile(deliveryCommandKey), { code: "project_runtime_command_not_found" });
+  currentSetup = { ...currentSetup, scope: executionBinding.scope };
+  const other = service([executionBinding, second], "operator:b");
+  await assert.rejects(other.reconcile({ ...deliveryCommandKey, operatorId: "operator:b" }),
+    { code: "project_runtime_command_not_found" });
+
+  const newRun = { ...command, command_id: "run:delivery-one", expected_revision: 2,
+    source_revision: deliverySaved.saved.revision, source_digest: deliverySaved.source.change_set_digest };
+  await assert.rejects(delivery.run({ ...deliveryIdentity, command: newRun }), { code: "lease_expired" });
+  leaseCurrent = true;
+  const dispatch = await request("/run", { method: "POST", body: newRun });
+  assert.equal(dispatch.status, 202);
+  const delivered = dispatch.result;
+  assert.equal(operations.size, 2);
+  assert.equal(delivered.source_digest, deliverySaved.source.change_set_digest);
+  deliveryClosed = true;
+  await assert.rejects(delivery.run({ ...deliveryIdentity, command: { ...newRun, command_id: "run:closed" } }),
+    { code: "project_runtime_source_session_closed" });
+  assert.equal((await delivery.reconcile({ ...deliveryIdentity, commandId: newRun.command_id }, true)).status, "ready");
+  assert.equal((await delivery.overview(deliveryIdentity)).records.length, 3);
+  assert.equal(operations.size, 2);
 });

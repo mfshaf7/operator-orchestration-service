@@ -4013,15 +4013,16 @@ async function handlePrototypeSource({ action, config, prototypeAuthoringService
   }
 }
 
-async function handlePrototypeProjectRuntime({ action, config, projectRuntime, request, requestId, response, url }) {
+async function handleSavedProjectRuntime({ action, config, projectRuntime, request, requestId, workItemId, response, url }) {
   const caller = authenticateCaller(request, config);
-  assertCallerIdentityBound(caller, "Prototype saved project runtime");
+  assertCallerIdentityBound(caller, "Saved project runtime");
   const operatorId = deliveryWorkSessionOperatorId(request, config, caller);
   if (!projectRuntime) {
     throw new HttpError(503, "project_runtime_unavailable", "The shared project runtime is not currently available.");
   }
-  const identity = { callerId: caller.id, operatorId, requestId };
-  const projectRef = `oos://prototype-source-requests/${requestId}/project-runtime`;
+  const identity = { callerId: caller.id, operatorId, ...(workItemId === undefined ? { requestId } : { workItemId }) };
+  const projectRef = workItemId === undefined ? `oos://prototype-source-requests/${requestId}/project-runtime`
+    : `oos://delivery-work-items/${workItemId}/work-session/project-runtime`;
   const publishRead = (result, recordRef, selectors) => sendSourceProjection(response, request, result, () => ({
     recordRef, sourceOwner: "operator-orchestration-service", sourceRef: sourceReadViewRef(url, selectors),
     sourceRevision: sourceRevisionDigest(result), sourceTimestamp: new Date().toISOString(),
@@ -4045,7 +4046,7 @@ async function handlePrototypeProjectRuntime({ action, config, projectRuntime, r
     const input = await readJsonBody(request, { canonical: true, maxBytes: 1024 });
     if (!input || Object.keys(input).length) throw new HttpError(400, "project_runtime_command_invalid", "Use the original command without replacement input.");
   }
-  const commandId = decodeURIComponent(url.pathname.split("/")[6]);
+  const commandId = decodeURIComponent(url.pathname.split("/").at(-1));
   const result = await projectRuntime.reconcile({ ...identity, commandId }, action === "reconcile");
   if (action === "read") publishRead(result, `${projectRef}/commands/${commandId}`);
   else sendJson(response, 200, result);
@@ -6583,20 +6584,36 @@ export function createApp({
         await handleRepositoryOwnerBootstrap({ action: "close", config, repositoryOwnerBootstrapService, request, response, url, requestId: decodeURIComponent(url.pathname.split("/")[4]) }); return;
       }
       if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime$/.test(url.pathname)) {
-        await handlePrototypeProjectRuntime({ action: "overview", config, projectRuntime: platformOperationService?.projectRuntime,
+        await handleSavedProjectRuntime({ action: "overview", config, projectRuntime: platformOperationService?.projectRuntime,
           request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
       }
       if (request.method === "POST" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/run$/.test(url.pathname)) {
-        await handlePrototypeProjectRuntime({ action: "run", config, projectRuntime: platformOperationService?.projectRuntime,
+        await handleSavedProjectRuntime({ action: "run", config, projectRuntime: platformOperationService?.projectRuntime,
           request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
       }
       if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/commands\/[^/]+$/.test(url.pathname)) {
-        await handlePrototypeProjectRuntime({ action: "read", config, projectRuntime: platformOperationService?.projectRuntime,
+        await handleSavedProjectRuntime({ action: "read", config, projectRuntime: platformOperationService?.projectRuntime,
           request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
       }
       if (request.method === "POST" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/commands\/[^/]+$/.test(url.pathname)) {
-        await handlePrototypeProjectRuntime({ action: "reconcile", config, projectRuntime: platformOperationService?.projectRuntime,
+        await handleSavedProjectRuntime({ action: "reconcile", config, projectRuntime: platformOperationService?.projectRuntime,
           request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "overview", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "POST" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/run$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "run", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/commands\/[^/]+$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "read", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "POST" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/commands\/[^/]+$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "reconcile", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
       }
       if (request.method === "GET" && url.pathname === "/v1/prototype-source-requests") {
         await handlePrototypeSource({ action: "list", config, prototypeAuthoringService, request, response, url }); return;
