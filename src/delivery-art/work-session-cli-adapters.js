@@ -1081,7 +1081,14 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     )
       .split("\n")
       .filter(Boolean)
-      .map(normalizedRealizationPath)
+      .flatMap(candidate => {
+        try {
+          return [normalizedRealizationPath(candidate)];
+        } catch {
+          // A discovered path may be excluded. Explicit selections still fail closed.
+          return [];
+        }
+      })
       .sort();
     const explicit = [...new Set(requestedPaths.map(normalizedRealizationPath))];
     if (explicit.some(candidate => !allPaths.includes(candidate))) {

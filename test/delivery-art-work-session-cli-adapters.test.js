@@ -64,9 +64,10 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
   git(repoRoot, ["config", "user.email", "operator@example.invalid"]);
   git(repoRoot, ["config", "user.name", "Operator"]);
   await writeFile(path.join(repoRoot, "README.md"), "base\n", "utf8");
+  await writeFile(path.join(repoRoot, ".env.example"), "SERVICE_PORT=8080\n", "utf8");
   const large = "baseline line one\n".repeat(5000);
   await writeFile(path.join(repoRoot, "large.txt"), large, "utf8");
-  git(repoRoot, ["add", "README.md", "large.txt"]);
+  git(repoRoot, ["add", "README.md", "large.txt", ".env.example"]);
   git(repoRoot, ["commit", "-m", "base"]);
   git(repoRoot, ["branch", "-M", "main"]);
   git(repoRoot, ["push", "--set-upstream", "origin", "main"]);
@@ -121,6 +122,11 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
   assert.equal(context.clean, true);
   assert.equal(context.head_commit, baseCommit);
   assert.equal(context.files.some((file) => file.path === "README.md"), true);
+  const tree = await adapter.captureRealizationContext(session, { treeOnly: true });
+  assert.deepEqual(tree.tree.paths, ["README.md", "large.txt"]);
+  assert.deepEqual(tree.files, []);
+  assert.equal((await adapter.captureRealizationContext(session, { requestedPaths: ["README.md"] })).files[0].content, "base\n");
+  await assert.rejects(adapter.captureRealizationContext(session, { requestedPaths: [".env.example"] }), /credential-sensitive/);
   assert.match(context.context_digest, /^sha256:[0-9a-f]{64}$/);
   await assert.rejects(adapter.captureRealizationContext(session, { requestedPaths: ["large.txt"] }),
     { code: "delivery_art_source_realization_patch_required" });
