@@ -868,6 +868,12 @@ const components = {
       },
       recovery_receipt: { type: "object", additionalProperties: true },
       facts: { type: "object", additionalProperties: { type: "string" } },
+      failed_verification_checks: {
+        type: "array", minItems: 1, maxItems: 24,
+        description: "Bounded failure summaries for the currently verified source revision.",
+        items: { type: "object", additionalProperties: false, required: ["name", "reason"],
+          properties: { name: { type: "string", minLength: 1, maxLength: 160 }, reason: { type: "string", minLength: 1, maxLength: 320 } } },
+      },
       projection: { type: "object", additionalProperties: true },
       agent_source: { $ref: "#/components/schemas/DeliveryArtAgentSourceIdentityV1" },
       pull_request: { type: "object", additionalProperties: true },

@@ -650,6 +650,11 @@ digest mismatches, source-binding mismatches, and unmerged pull requests.
 
 #### Verify an original merge with a separately reviewed verifier
 
+When recorded verification fails, the Work Session can show the failed check
+names and summaries for the exact source revision. Review these results before
+running verification again. The existing evidence remains the authoritative
+record for command details.
+
 For an admitted pairing, the existing Work Session projects the original
 merged pull request, the retained Review Packet digest, the reviewed verifier
 revision, and the exact approved operating cases. Review these in the Console

@@ -121,6 +121,24 @@ function sourceObservation(source) {
   };
 }
 
+function failedVerificationChecks(context, session) {
+  const stage = context?.projection?.state;
+  const operating = stage === "operating-evidence-retry-required";
+  if (!session || (!operating && stage !== "review-evidence-retry-required")) return [];
+  const document = context.artifacts?.evidence;
+  const revision = operating && context.operating_verification
+    ? context.operating_verification.source.head_commit : context.source?.head_commit;
+  if (!revision || document?.acquisition?.state !== "blocked" || document.acquisition.source_revision !== revision) return [];
+
+  const collections = operating ? ["runtime_and_live"] : ["tests", "validations", "runtime_and_live", "security_and_trust"];
+  return collections.flatMap(key => Array.isArray(document.evidence?.[key]) ? document.evidence[key] : [])
+    .filter(check => check?.result === "fail" && typeof check.name === "string" && check.name.trim() &&
+      typeof check.summary === "string" && check.summary.trim() && Array.isArray(check.source_revisions) &&
+      check.source_revisions.some(source => source?.repo === session.owner_repo && source.commit === revision))
+    .slice(0, 24)
+    .map(check => ({ name: check.name.trim().slice(0, 160), reason: check.summary.trim().slice(0, 320) }));
+}
+
 function resultEnvelope({
   agentSource = null,
   architectureSupersession = null,
@@ -143,6 +161,7 @@ function resultEnvelope({
         Object.entries(context.projection).filter(([key]) => key !== "next_action"),
       )
     : null;
+  const failedChecks = failedVerificationChecks(context, session);
   return {
     workflow_id: "delivery-art-work-session",
     delivery_id: session?.delivery_id ?? context?.delivery_id ?? null,
@@ -181,6 +200,7 @@ function resultEnvelope({
     } : {}),
     ...(workContract ? { work_contract: workContract } : {}),
     ...(context?.facts ? { facts: context.facts } : {}),
+    ...(failedChecks.length ? { failed_verification_checks: failedChecks } : {}),
     ...(projection ? { projection } : {}),
     ...(context?.pull_request ? { pull_request: context.pull_request } : {}),
     ...(context?.operating_verification && nextAction?.code === "acquire-operating-evidence"

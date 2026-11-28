@@ -293,6 +293,7 @@ function createHarness(
   };
   let facts = { source: "pushed" };
   let operatingVerification = null;
+  let lifecycleEvidence = null;
   const lifecycleController = {
     async inspect(plan) {
       assert.equal(
@@ -305,6 +306,7 @@ function createHarness(
         paths: plan.artifacts,
         plan,
         projection,
+        ...(lifecycleEvidence ? { artifacts: { evidence: lifecycleEvidence } } : {}),
         ...(operatingVerification ? { operating_verification: operatingVerification } : {}),
         pull_request: structuredClone(lifecyclePullRequest),
         source: {
@@ -713,6 +715,9 @@ function createHarness(
     },
     setFacts(value) {
       facts = structuredClone(value);
+    },
+    setLifecycleEvidence(value) {
+      lifecycleEvidence = structuredClone(value);
     },
     setOperatingVerification(value) {
       operatingVerification = structuredClone(value);
@@ -2415,6 +2420,28 @@ test("superseded sessions with source or evidence activity cannot reconstruct", 
   });
   const evidenceBlocked = await harness.controller.status("963");
   assert.equal(evidenceBlocked.architecture_supersession.reconstructable, false);
+});
+
+test("Work Session reports only failed checks for its current owner revision", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "oos-work-failed-check-read-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const harness = createHarness(root);
+  await harness.controller.start("963", { decision: acceptedDecision() });
+  harness.relocate("/tmp/retained-review-checkout");
+  harness.setFacts({ source: "pushed", evidence: "invalid" });
+  harness.setProjection({ complete: false, gate: null, next_action: "project-review-evidence",
+    state: "review-evidence-retry-required", summary: "Verification did not pass." });
+
+  const expected = { name: "TypeScript validation", reason: "TypeScript validation failed for the exact owner source revision." };
+  const check = { name: expected.name, summary: expected.reason, result: "fail",
+    source_revisions: [{ repo: "operator-orchestration-service", commit: "a".repeat(40) }], command: "npm run typecheck" };
+  const evidence = { validations: [check, { ...check, result: "pass" },
+    { ...check, source_revisions: [{ repo: "operator-orchestration-service", commit: "b".repeat(40) }] },
+    { ...check, source_revisions: [{ repo: "another-owner", commit: "a".repeat(40) }] }] };
+  harness.setLifecycleEvidence({ acquisition: { state: "blocked", source_revision: "a".repeat(40) }, evidence });
+  assert.deepEqual((await harness.controller.status("963")).failed_verification_checks, [expected]);
+  harness.setLifecycleEvidence({ acquisition: { state: "blocked", source_revision: "b".repeat(40) }, evidence });
+  assert.equal((await harness.controller.status("963")).failed_verification_checks, undefined);
 });
 
 test("recovery archives a merged session without certifying missing pre-merge evidence", async () => {
