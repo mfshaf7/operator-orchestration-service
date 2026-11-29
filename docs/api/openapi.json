@@ -39613,6 +39613,1800 @@
         "x-oos-surface": "operator-facing",
         "x-oos-workflow-family": "delivery-change-control"
       }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/settings": {
+      "get": {
+        "operationId": "deliveryProjectRuntimeSettings",
+        "summary": "Read current or recorded project settings and the admitted source context.",
+        "description": "Read current or recorded project settings and the admitted source context.",
+        "tags": [
+          "Delivery ART"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "configuration_revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read current or recorded project settings and the admitted source context.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeSettingsRead"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "source_session_id": "source-session:sample",
+                  "read_only": false,
+                  "subject": {
+                    "kind": "delivery",
+                    "ref": "work-item-42"
+                  },
+                  "scope": {
+                    "installation_id": "installation:local",
+                    "project_custody_ref": "custody:sample",
+                    "repository_id": 42,
+                    "app_root": "app",
+                    "dependency_paths": [],
+                    "environment_ref": "dev-integration:local"
+                  },
+                  "setup": null,
+                  "configured": false,
+                  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configured_source_commit": null,
+                  "save_command_id": null,
+                  "settings": {
+                    "development_variables": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "run_port": 3000,
+                    "data_mib": 0,
+                    "embedding_origin": null
+                  },
+                  "options": {
+                    "variable_names": [
+                      "APP_MODE"
+                    ],
+                    "run_ports": [
+                      3000
+                    ],
+                    "embedding_origins": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "max_data_mib": 32
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "deliveryProjectRuntimeSaveSettings",
+        "summary": "Save selected settings for the exact inspected revision without starting a run.",
+        "description": "Save selected settings for the exact inspected revision without starting a run.",
+        "tags": [
+          "Delivery ART"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Bounded action on the admitted project.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRuntimeSettingsCommand"
+              },
+              "example": {
+                "command_id": "settings-save:sample",
+                "expected_revision": null,
+                "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "recipe_id": "static",
+                "changes": {
+                  "run_port": 3000,
+                  "development_variables": {
+                    "APP_MODE": "local"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Save selected settings for the exact inspected revision without starting a run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeSettingsSaved"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "source_session_id": "source-session:sample",
+                  "read_only": false,
+                  "subject": {
+                    "kind": "delivery",
+                    "ref": "work-item-42"
+                  },
+                  "scope": {
+                    "installation_id": "installation:local",
+                    "project_custody_ref": "custody:sample",
+                    "repository_id": 42,
+                    "app_root": "app",
+                    "dependency_paths": [],
+                    "environment_ref": "dev-integration:local"
+                  },
+                  "setup": {
+                    "recipe_id": "static",
+                    "configuration_revision": "project-setup:sample:1"
+                  },
+                  "configured": true,
+                  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configured_source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "save_command_id": "settings-save:sample",
+                  "settings": {
+                    "development_variables": [
+                      "APP_MODE"
+                    ],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "run_port": 3000,
+                    "data_mib": 0,
+                    "embedding_origin": null
+                  },
+                  "options": {
+                    "variable_names": [
+                      "APP_MODE"
+                    ],
+                    "run_ports": [
+                      3000
+                    ],
+                    "embedding_origins": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "max_data_mib": 32
+                  },
+                  "changed": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/settings/inspection": {
+      "get": {
+        "operationId": "deliveryProjectRuntimeInspectSettings",
+        "summary": "Inspect compatible recipes against the admitted Git tree.",
+        "description": "Inspect compatible recipes against the admitted Git tree.",
+        "tags": [
+          "Delivery ART"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect compatible recipes against the admitted Git tree.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeSettingsInspection"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "source_session_id": "source-session:sample",
+                  "read_only": false,
+                  "subject": {
+                    "kind": "delivery",
+                    "ref": "work-item-42"
+                  },
+                  "scope": {
+                    "installation_id": "installation:local",
+                    "project_custody_ref": "custody:sample",
+                    "repository_id": 42,
+                    "app_root": "app",
+                    "dependency_paths": [],
+                    "environment_ref": "dev-integration:local"
+                  },
+                  "setup": null,
+                  "configured": false,
+                  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configured_source_commit": null,
+                  "save_command_id": null,
+                  "settings": {
+                    "development_variables": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "run_port": 3000,
+                    "data_mib": 0,
+                    "embedding_origin": null
+                  },
+                  "options": {
+                    "variable_names": [
+                      "APP_MODE"
+                    ],
+                    "run_ports": [
+                      3000
+                    ],
+                    "embedding_origins": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "max_data_mib": 32
+                  },
+                  "compatible_recipes": [
+                    "static",
+                    "no-runtime"
+                  ],
+                  "recommended_recipe": "static"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/instance": {
+      "get": {
+        "operationId": "deliveryProjectRuntimeInstance",
+        "summary": "Read the original Platform operation for the current admitted project instance.",
+        "description": "Read the original Platform operation for the current admitted project instance.",
+        "tags": [
+          "Delivery ART"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the original Platform operation for the current admitted project instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceRead"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "source_session_id": "source-session:sample",
+                  "read_only": false,
+                  "subject": {
+                    "kind": "delivery",
+                    "ref": "work-item-42"
+                  },
+                  "instance": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/instance/control": {
+      "post": {
+        "operationId": "deliveryProjectRuntimeControlInstance",
+        "summary": "Request Stop or Resume for the current project revision.",
+        "description": "Request Stop or Resume for the current project revision.",
+        "tags": [
+          "Delivery ART"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Bounded action on the admitted project.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRuntimeInstanceCommand"
+              },
+              "example": {
+                "command_id": "project-command:sample",
+                "action": "stop",
+                "expected_revision": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Request Stop or Resume for the current project revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceOperation"
+                },
+                "example": {
+                  "operation_id": "project-operation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "command_id": "project-command:sample",
+                  "scope_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configuration_revision": "project-setup:sample:1",
+                  "state": "preparing",
+                  "observed_at": "2026-11-29T00:00:00Z",
+                  "revision": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prototype-source-requests/{request_id}/project-runtime/settings": {
+      "get": {
+        "operationId": "prototypeProjectRuntimeSettings",
+        "summary": "Read current or recorded project settings and the admitted source context.",
+        "description": "Read current or recorded project settings and the admitted source context.",
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "configuration_revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read current or recorded project settings and the admitted source context.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeSettingsRead"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "source_session_id": "source-session:sample",
+                  "read_only": false,
+                  "subject": {
+                    "kind": "prototype",
+                    "ref": "prototype-source-request:sample"
+                  },
+                  "scope": {
+                    "installation_id": "installation:local",
+                    "project_custody_ref": "custody:sample",
+                    "repository_id": 42,
+                    "app_root": "app",
+                    "dependency_paths": [],
+                    "environment_ref": "dev-integration:local"
+                  },
+                  "setup": null,
+                  "configured": false,
+                  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configured_source_commit": null,
+                  "save_command_id": null,
+                  "settings": {
+                    "development_variables": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "run_port": 3000,
+                    "data_mib": 0,
+                    "embedding_origin": null
+                  },
+                  "options": {
+                    "variable_names": [
+                      "APP_MODE"
+                    ],
+                    "run_ports": [
+                      3000
+                    ],
+                    "embedding_origins": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "max_data_mib": 32
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "prototypeProjectRuntimeSaveSettings",
+        "summary": "Save selected settings for the exact inspected revision without starting a run.",
+        "description": "Save selected settings for the exact inspected revision without starting a run.",
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Bounded action on the admitted project.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRuntimeSettingsCommand"
+              },
+              "example": {
+                "command_id": "settings-save:sample",
+                "expected_revision": null,
+                "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "recipe_id": "static",
+                "changes": {
+                  "run_port": 3000,
+                  "development_variables": {
+                    "APP_MODE": "local"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Save selected settings for the exact inspected revision without starting a run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeSettingsSaved"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "source_session_id": "source-session:sample",
+                  "read_only": false,
+                  "subject": {
+                    "kind": "prototype",
+                    "ref": "prototype-source-request:sample"
+                  },
+                  "scope": {
+                    "installation_id": "installation:local",
+                    "project_custody_ref": "custody:sample",
+                    "repository_id": 42,
+                    "app_root": "app",
+                    "dependency_paths": [],
+                    "environment_ref": "dev-integration:local"
+                  },
+                  "setup": {
+                    "recipe_id": "static",
+                    "configuration_revision": "project-setup:sample:1"
+                  },
+                  "configured": true,
+                  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configured_source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "save_command_id": "settings-save:sample",
+                  "settings": {
+                    "development_variables": [
+                      "APP_MODE"
+                    ],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "run_port": 3000,
+                    "data_mib": 0,
+                    "embedding_origin": null
+                  },
+                  "options": {
+                    "variable_names": [
+                      "APP_MODE"
+                    ],
+                    "run_ports": [
+                      3000
+                    ],
+                    "embedding_origins": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "max_data_mib": 32
+                  },
+                  "changed": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prototype-source-requests/{request_id}/project-runtime/settings/inspection": {
+      "get": {
+        "operationId": "prototypeProjectRuntimeInspectSettings",
+        "summary": "Inspect compatible recipes against the admitted Git tree.",
+        "description": "Inspect compatible recipes against the admitted Git tree.",
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect compatible recipes against the admitted Git tree.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeSettingsInspection"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "source_session_id": "source-session:sample",
+                  "read_only": false,
+                  "subject": {
+                    "kind": "prototype",
+                    "ref": "prototype-source-request:sample"
+                  },
+                  "scope": {
+                    "installation_id": "installation:local",
+                    "project_custody_ref": "custody:sample",
+                    "repository_id": 42,
+                    "app_root": "app",
+                    "dependency_paths": [],
+                    "environment_ref": "dev-integration:local"
+                  },
+                  "setup": null,
+                  "configured": false,
+                  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configured_source_commit": null,
+                  "save_command_id": null,
+                  "settings": {
+                    "development_variables": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "run_port": 3000,
+                    "data_mib": 0,
+                    "embedding_origin": null
+                  },
+                  "options": {
+                    "variable_names": [
+                      "APP_MODE"
+                    ],
+                    "run_ports": [
+                      3000
+                    ],
+                    "embedding_origins": [],
+                    "resources": {
+                      "build": {
+                        "cpu_millis": 400,
+                        "memory_mib": 256,
+                        "temporary_mib": 128
+                      },
+                      "serve": {
+                        "cpu_millis": 200,
+                        "memory_mib": 128,
+                        "temporary_mib": 64
+                      }
+                    },
+                    "max_data_mib": 32
+                  },
+                  "compatible_recipes": [
+                    "static",
+                    "no-runtime"
+                  ],
+                  "recommended_recipe": "static"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prototype-source-requests/{request_id}/project-runtime/instance": {
+      "get": {
+        "operationId": "prototypeProjectRuntimeInstance",
+        "summary": "Read the original Platform operation for the current admitted project instance.",
+        "description": "Read the original Platform operation for the current admitted project instance.",
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the original Platform operation for the current admitted project instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceRead"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "source_session_id": "source-session:sample",
+                  "read_only": false,
+                  "subject": {
+                    "kind": "prototype",
+                    "ref": "prototype-source-request:sample"
+                  },
+                  "instance": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prototype-source-requests/{request_id}/project-runtime/instance/control": {
+      "post": {
+        "operationId": "prototypeProjectRuntimeControlInstance",
+        "summary": "Request Stop or Resume for the current project revision.",
+        "description": "Request Stop or Resume for the current project revision.",
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Bounded action on the admitted project.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRuntimeInstanceCommand"
+              },
+              "example": {
+                "command_id": "project-command:sample",
+                "action": "stop",
+                "expected_revision": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Request Stop or Resume for the current project revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceOperation"
+                },
+                "example": {
+                  "operation_id": "project-operation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "command_id": "project-command:sample",
+                  "scope_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configuration_revision": "project-setup:sample:1",
+                  "state": "preparing",
+                  "observed_at": "2026-11-29T00:00:00Z",
+                  "revision": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -103001,6 +104795,1515 @@
           "commit_message",
           "operations"
         ]
+      },
+      "ProjectRuntimeSettingsRead": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "prototype",
+                  "delivery"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              }
+            },
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false
+          },
+          "source_session_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "installation_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              "project_custody_ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              "repository_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "app_root": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "dependency_paths": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "environment_ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              }
+            },
+            "required": [
+              "installation_id",
+              "project_custody_ref",
+              "repository_id",
+              "app_root",
+              "dependency_paths",
+              "environment_ref"
+            ],
+            "additionalProperties": false
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "setup": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "recipe_id": {
+                    "type": "string",
+                    "enum": [
+                      "static",
+                      "node-frontend",
+                      "node-api",
+                      "node-frontend-api",
+                      "no-runtime"
+                    ]
+                  },
+                  "configuration_revision": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                  }
+                },
+                "required": [
+                  "recipe_id",
+                  "configuration_revision"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_commit": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "configured_source_commit": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "save_command_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "development_variables": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                }
+              },
+              "resources": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "serve": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "build",
+                  "serve"
+                ],
+                "additionalProperties": false
+              },
+              "run_port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "data_mib": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "embedding_origin": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^https?://(?:localhost|127[.]0[.]0[.]1|\\[::1\\]):[0-9]{1,5}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "development_variables",
+              "resources",
+              "run_port",
+              "data_mib",
+              "embedding_origin"
+            ],
+            "additionalProperties": false
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "variable_names": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                }
+              },
+              "run_ports": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 65535
+                }
+              },
+              "embedding_origins": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^https?://(?:localhost|127[.]0[.]0[.]1|\\[::1\\]):[0-9]{1,5}$"
+                }
+              },
+              "resources": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "serve": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "build",
+                  "serve"
+                ],
+                "additionalProperties": false
+              },
+              "max_data_mib": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "variable_names",
+              "run_ports",
+              "embedding_origins",
+              "resources",
+              "max_data_mib"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "project_ref",
+          "subject",
+          "source_session_id",
+          "read_only",
+          "scope",
+          "configured",
+          "setup",
+          "source_commit",
+          "configured_source_commit",
+          "save_command_id",
+          "settings",
+          "options"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRuntimeSettingsInspection": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "prototype",
+                  "delivery"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              }
+            },
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false
+          },
+          "source_session_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "installation_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              "project_custody_ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              "repository_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "app_root": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "dependency_paths": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "environment_ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              }
+            },
+            "required": [
+              "installation_id",
+              "project_custody_ref",
+              "repository_id",
+              "app_root",
+              "dependency_paths",
+              "environment_ref"
+            ],
+            "additionalProperties": false
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "setup": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "recipe_id": {
+                    "type": "string",
+                    "enum": [
+                      "static",
+                      "node-frontend",
+                      "node-api",
+                      "node-frontend-api",
+                      "no-runtime"
+                    ]
+                  },
+                  "configuration_revision": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                  }
+                },
+                "required": [
+                  "recipe_id",
+                  "configuration_revision"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_commit": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "configured_source_commit": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "save_command_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "development_variables": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                }
+              },
+              "resources": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "serve": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "build",
+                  "serve"
+                ],
+                "additionalProperties": false
+              },
+              "run_port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "data_mib": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "embedding_origin": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^https?://(?:localhost|127[.]0[.]0[.]1|\\[::1\\]):[0-9]{1,5}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "development_variables",
+              "resources",
+              "run_port",
+              "data_mib",
+              "embedding_origin"
+            ],
+            "additionalProperties": false
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "variable_names": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                }
+              },
+              "run_ports": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 65535
+                }
+              },
+              "embedding_origins": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^https?://(?:localhost|127[.]0[.]0[.]1|\\[::1\\]):[0-9]{1,5}$"
+                }
+              },
+              "resources": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "serve": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "build",
+                  "serve"
+                ],
+                "additionalProperties": false
+              },
+              "max_data_mib": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "variable_names",
+              "run_ports",
+              "embedding_origins",
+              "resources",
+              "max_data_mib"
+            ],
+            "additionalProperties": false
+          },
+          "compatible_recipes": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "enum": [
+                "static",
+                "node-frontend",
+                "node-api",
+                "node-frontend-api",
+                "no-runtime"
+              ]
+            }
+          },
+          "recommended_recipe": {
+            "type": "string",
+            "enum": [
+              "static",
+              "node-frontend",
+              "node-api",
+              "node-frontend-api",
+              "no-runtime"
+            ]
+          }
+        },
+        "required": [
+          "project_ref",
+          "subject",
+          "source_session_id",
+          "read_only",
+          "scope",
+          "configured",
+          "setup",
+          "source_commit",
+          "configured_source_commit",
+          "save_command_id",
+          "settings",
+          "options",
+          "compatible_recipes",
+          "recommended_recipe"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRuntimeSettingsSaved": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "prototype",
+                  "delivery"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              }
+            },
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false
+          },
+          "source_session_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "installation_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              "project_custody_ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              "repository_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "app_root": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "dependency_paths": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "environment_ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              }
+            },
+            "required": [
+              "installation_id",
+              "project_custody_ref",
+              "repository_id",
+              "app_root",
+              "dependency_paths",
+              "environment_ref"
+            ],
+            "additionalProperties": false
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "setup": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "recipe_id": {
+                    "type": "string",
+                    "enum": [
+                      "static",
+                      "node-frontend",
+                      "node-api",
+                      "node-frontend-api",
+                      "no-runtime"
+                    ]
+                  },
+                  "configuration_revision": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                  }
+                },
+                "required": [
+                  "recipe_id",
+                  "configuration_revision"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_commit": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "configured_source_commit": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "save_command_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "development_variables": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                }
+              },
+              "resources": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "serve": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "build",
+                  "serve"
+                ],
+                "additionalProperties": false
+              },
+              "run_port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "data_mib": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "embedding_origin": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^https?://(?:localhost|127[.]0[.]0[.]1|\\[::1\\]):[0-9]{1,5}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "development_variables",
+              "resources",
+              "run_port",
+              "data_mib",
+              "embedding_origin"
+            ],
+            "additionalProperties": false
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "variable_names": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                }
+              },
+              "run_ports": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 65535
+                }
+              },
+              "embedding_origins": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^https?://(?:localhost|127[.]0[.]0[.]1|\\[::1\\]):[0-9]{1,5}$"
+                }
+              },
+              "resources": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "serve": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "build",
+                  "serve"
+                ],
+                "additionalProperties": false
+              },
+              "max_data_mib": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "variable_names",
+              "run_ports",
+              "embedding_origins",
+              "resources",
+              "max_data_mib"
+            ],
+            "additionalProperties": false
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_ref",
+          "subject",
+          "source_session_id",
+          "read_only",
+          "scope",
+          "configured",
+          "setup",
+          "source_commit",
+          "configured_source_commit",
+          "save_command_id",
+          "settings",
+          "options",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRuntimeSettingsCommand": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "expected_revision": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_commit": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$"
+          },
+          "recipe_id": {
+            "type": "string",
+            "enum": [
+              "static",
+              "node-frontend",
+              "node-api",
+              "node-frontend-api",
+              "no-runtime"
+            ]
+          },
+          "changes": {
+            "type": "object",
+            "properties": {
+              "development_variables": {
+                "type": "object",
+                "maxProperties": 32,
+                "additionalProperties": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "resources": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "serve": {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "temporary_mib": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_mib",
+                      "temporary_mib"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "build",
+                  "serve"
+                ],
+                "additionalProperties": false
+              },
+              "run_port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "data_mib": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "embedding_origin": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^https?://(?:localhost|127[.]0[.]0[.]1|\\[::1\\]):[0-9]{1,5}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "command_id",
+          "expected_revision",
+          "source_commit",
+          "recipe_id",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRuntimeInstanceRead": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "prototype",
+                  "delivery"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              }
+            },
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false
+          },
+          "source_session_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "instance": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "last_qualified": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "saved-draft"
+                              },
+                              "session_id": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                              },
+                              "base_commit": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{40}$"
+                              },
+                              "revision": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "change_set_digest": {
+                                "type": "string",
+                                "pattern": "^sha256:[a-f0-9]{64}$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "session_id",
+                              "base_commit",
+                              "revision",
+                              "change_set_digest"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "source_manifest_digest": {
+                            "type": "string",
+                            "pattern": "^sha256:[a-f0-9]{64}$"
+                          },
+                          "configuration_revision": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                          },
+                          "artifact_digest": {
+                            "type": "string",
+                            "pattern": "^sha256:[a-f0-9]{64}$"
+                          },
+                          "instance_ref": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "source_manifest_digest",
+                          "configuration_revision",
+                          "artifact_digest",
+                          "instance_ref"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "operation": {
+                    "$ref": "#/components/schemas/ProjectRuntimeInstanceOperation"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "last_qualified",
+                  "operation"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "project_ref",
+          "subject",
+          "source_session_id",
+          "read_only",
+          "instance"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRuntimeInstanceOperation": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "command_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "scope_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "manifest_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "configuration_revision": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "state": {
+            "enum": [
+              "preparing",
+              "building",
+              "starting",
+              "ready",
+              "failed",
+              "stopped",
+              "stale",
+              "unknown"
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "instance_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "owner_receipt_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "log_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "endpoint_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "operation_id",
+          "command_id",
+          "scope_digest",
+          "manifest_digest",
+          "configuration_revision",
+          "state",
+          "observed_at",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRuntimeInstanceCommand": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
+          "action": {
+            "enum": [
+              "stop",
+              "resume"
+            ]
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "command_id",
+          "action",
+          "expected_revision"
+        ],
+        "additionalProperties": false
       }
     }
   }

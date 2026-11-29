@@ -1,4 +1,5 @@
 import { sourceEditorSchemas, mergeSourceEditorPaths } from "./source_editor_openapi_tools.mjs";
+import { projectRuntimeManagementPaths, projectRuntimeManagementSchemas } from "./project_runtime_management_openapi.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,6 +89,7 @@ const sourceAccessScope = {
 
 const components = {
   ...sourceEditorSchemas,
+  ...projectRuntimeManagementSchemas,
   DeliveryArtArchitecturePacketDraftDecisionV1: {
     type: "object",
     additionalProperties: false,
@@ -1827,6 +1829,7 @@ const paths = {
 };
 
 mergeSourceEditorPaths(paths, "delivery");
+Object.assign(paths, projectRuntimeManagementPaths());
 for (const [route, pathItem] of Object.entries(paths)) {
   synchronized = upsertOpenApiPath(synchronized, route, pathItem);
 }
