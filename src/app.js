@@ -4027,6 +4027,17 @@ async function handleSavedProjectRuntime({ action, config, projectRuntime, reque
     recordRef, sourceOwner: "operator-orchestration-service", sourceRef: sourceReadViewRef(url, selectors),
     sourceRevision: sourceRevisionDigest(result), sourceTimestamp: new Date().toISOString(),
   }));
+  if (["settings", "inspectSettings", "instance"].includes(action)) {
+    const allowedQuery = action === "settings" ? ["configuration_revision"] : [];
+    if ([...url.searchParams.keys()].some(key => !allowedQuery.includes(key) || url.searchParams.getAll(key).length !== 1)) {
+      throw new HttpError(400, "project_runtime_query_invalid", "Choose one recorded project settings revision.");
+    }
+    const configurationRevision = url.searchParams.get("configuration_revision") ?? undefined;
+    const result = await projectRuntime[action]({ ...identity, configurationRevision });
+    const suffix = action === "inspectSettings" ? "settings/inspection" : action;
+    publishRead(result, `${projectRef}/${suffix}`, configurationRevision ? { configuration_revision: configurationRevision } : {});
+    return;
+  }
   if (action === "overview") {
     if ([...url.searchParams.keys()].some(key => !["limit", "before"].includes(key) || url.searchParams.getAll(key).length !== 1)) {
       throw new HttpError(400, "project_runtime_query_invalid", "Choose a valid project history page.");
@@ -4037,6 +4048,12 @@ async function handleSavedProjectRuntime({ action, config, projectRuntime, reque
     return;
   }
   if (action !== "read") assertDeliveryMutationAuthority(caller);
+  if (["saveSettings", "controlInstance"].includes(action)) {
+    if (url.search) throw new HttpError(400, "project_runtime_query_invalid", "Use the selected project without query overrides.");
+    const command = await readJsonBody(request, { canonical: true, maxBytes: 32_768 });
+    sendJson(response, action === "saveSettings" ? 200 : 202, await projectRuntime[action]({ ...identity, command }));
+    return;
+  }
   if (action === "run") {
     const command = await readJsonBody(request, { canonical: true, maxBytes: 4096 });
     sendJson(response, 202, await projectRuntime.run({ ...identity, command }));
@@ -6582,6 +6599,46 @@ export function createApp({
       }
       if (request.method === "POST" && /^\/v1\/repository-owner-bootstrap\/requests\/[^/]+\/close$/.test(url.pathname)) {
         await handleRepositoryOwnerBootstrap({ action: "close", config, repositoryOwnerBootstrapService, request, response, url, requestId: decodeURIComponent(url.pathname.split("/")[4]) }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/settings$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "settings", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/settings\/inspection$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "inspectSettings", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "POST" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/settings$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "saveSettings", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/instance$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "instance", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "POST" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/instance\/control$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "controlInstance", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/settings$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "settings", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/settings\/inspection$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "inspectSettings", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "POST" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/settings$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "saveSettings", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/instance$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "instance", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "POST" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/instance\/control$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "controlInstance", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
       }
       if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime$/.test(url.pathname)) {
         await handleSavedProjectRuntime({ action: "overview", config, projectRuntime: platformOperationService?.projectRuntime,

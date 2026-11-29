@@ -34,7 +34,7 @@ export function createPlatformOperationProviderClient({
     );
   }
 
-  const request = async (path, { body, method = "GET", timeoutMs = 15000 } = {}) => {
+  const request = async (path, { body, method = "GET", timeoutMs = 15000, projectSettings = false } = {}) => {
     let response;
     try {
       response = await fetchImpl(new URL(path, target), {
@@ -65,6 +65,10 @@ export function createPlatformOperationProviderClient({
       if (response.status === 403 && payload?.code === "github_source_connection_required") {
         throw new HttpError(403, "github_source_connection_required",
           "Check that the GitHub Source App has access to this repository, then retry the same request.");
+      }
+      if (projectSettings && response.status === 409 && payload?.code === "platform_project_runtime_blocked" &&
+          typeof payload.message === "string" && payload.message.length <= 240) {
+        throw new HttpError(409, "project_runtime_settings_rejected", payload.message);
       }
       const providerFailure = response.status === 401 || response.status === 403
         ? {
@@ -100,6 +104,14 @@ export function createPlatformOperationProviderClient({
 
   return {
     readProjectRuntimeSetup: binding => request("/v1/console-operations/project-runtime/setup/read", { body: binding, method: "POST" }),
+    readProjectRuntimeSettings: body => request("/v1/console-operations/project-runtime/settings/read",
+      { body, method: "POST", projectSettings: true }),
+    inspectProjectRuntimeSettings: body => request("/v1/console-operations/project-runtime/settings/inspect",
+      { body, method: "POST", projectSettings: true }),
+    saveProjectRuntimeSettings: body => request("/v1/console-operations/project-runtime/settings/save",
+      { body, method: "POST", projectSettings: true }),
+    readProjectRuntimeInstance: body => request("/v1/console-operations/project-runtime/instance/read",
+      { body, method: "POST" }),
     submitProjectRuntime: binding => request("/v1/console-operations/project-runtime/run", { body: binding, method: "POST" }),
     readProjectRuntime: ({ scope, command_id, operation_id }) => request("/v1/console-operations/project-runtime/read", {
       body: { scope, command_id, operation_id }, method: "POST",

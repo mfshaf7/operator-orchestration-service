@@ -189,6 +189,34 @@ All must be present before activation:
 Activation must bind the Security decision to the exact reviewed OOS revision.
 Changing that revision requires a new or refreshed Security decision.
 
+## Saved project setup and current instance
+
+The shared project runtime exposes the same settings and instance actions
+under an admitted Prototype source request or a Delivery Work Session.
+The Broker gets the operator, project, repository, app root, declared
+dependencies, and environment from the current source owner and the
+Platform admission. Open the current source context before saving a setup.
+A completed Delivery Work Session can inspect its retained settings.
+
+1. Read Settings to see the admitted details and the current configuration.
+2. Inspect the repository to see compatible recipes for the exact admitted
+   Git revision. Inspection reads committed files. It leaves project
+   programs and the runtime idle.
+3. Choose a recipe, including no runtime for documentation work. Save the
+   selected configuration with the inspected source commit and the expected
+   configuration revision. The save readback confirms the new configuration.
+   Use Run separately when a supported workload is needed.
+
+If a save response is lost, read Settings and match its save command ID
+before trying again. Read the exact prior configuration revision when
+checking a historical result. Corrections apply with a fresh observation
+of the current source and settings.
+
+Open Instance to see the currently observed Platform operation. An empty
+instance means the project has no recorded Run. Stop and Resume use the
+observed instance revision. Keep the original control command if its
+response is interrupted. The owner binds a retry to the retained input.
+
 ## Recovery
 
 - After an OOS restart, read the existing OOS operation. Non-terminal state is

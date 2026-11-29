@@ -21,6 +21,138 @@ import { createDeliveryArtSourceExecutorClient, createDeliveryArtSourceExecutorS
 import { createOperatorDraftEditor } from "../src/source-authoring/operator-drafts.js";
 import { HttpError } from "../src/errors.js";
 
+test("project settings use the authorized source context, keep inspection read-only, and acknowledge an exact save", async t => {
+  const f = fixture(t);
+  const identity = { callerId: "governance-operations-console", operatorId: "operator:local" };
+  const workItemId = "work-item-42";
+  const projectRef = "project:owner-settings";
+  const sessionId = "source-session:local-settings";
+  const binding = { project_ref: projectRef, scope: f.command.scope, subject: { kind: "delivery", ref: workItemId } };
+  const sourceCommit = f.command.source.base_commit;
+  const limits = { cpu_millis: 100, memory_mib: 128, temporary_mib: 64 };
+  const resources = { build: limits, serve: limits };
+  const readback = { ...binding, setup: null, configured: false, source_commit: sourceCommit,
+    configured_source_commit: null, save_command_id: null,
+    options: { variable_names: ["APP_MODE"], run_ports: [3000], embedding_origins: [], resources, max_data_mib: 32 },
+    settings: { development_variables: [], resources, run_port: 3000, data_mib: 0, embedding_origin: null } };
+  let closed = false;
+  let mismatched = false;
+  let saveCount = 0;
+  let controlCount = 0;
+  let saved = null;
+  let instance = null;
+  const provider = {
+    async readProjectRuntimeSettings(input) {
+      assert.equal(input.project_ref, projectRef);
+      assert.deepEqual(input.scope, binding.scope);
+      return mismatched ? { ...readback, project_ref: "project:foreign" } : saved ?? readback;
+    },
+    async inspectProjectRuntimeSettings(input) {
+      assert.deepEqual(input, { ...binding, source_commit: sourceCommit });
+      return { ...readback, compatible_recipes: ["static", "no-runtime"], recommended_recipe: "static" };
+    },
+    async saveProjectRuntimeSettings(input) {
+      assert.deepEqual(input.scope, binding.scope);
+      assert.deepEqual(input.subject, binding.subject);
+      assert.equal(input.expected_revision, null);
+      assert.equal(input.source_commit, sourceCommit);
+      saveCount += 1;
+      saved = { ...readback, configured_source_commit: sourceCommit, configured: true,
+        setup: { recipe_id: input.recipe_id, configuration_revision: "setup:accepted" }, save_command_id: input.command_id,
+        settings: { ...readback.settings, development_variables: Object.keys(input.changes.development_variables) } };
+      return { ...saved, changed: true };
+    },
+    async readProjectRuntimeInstance(input) {
+      assert.deepEqual(input, binding);
+      return { project_ref: projectRef, subject: binding.subject, instance };
+    },
+    async controlProjectRuntime(command) {
+      assert.deepEqual(command.scope, binding.scope);
+      assert.equal(command.action, "stop");
+      assert.equal(command.expected_revision, 1);
+      controlCount += 1;
+      const { installation_id, project_custody_ref, app_root, environment_ref } = binding.scope;
+      return { operation_id: command.operation_id, command_id: command.command_id,
+        scope_digest: canonicalDigest({ installation_id, project_custody_ref, app_root, environment_ref }),
+        manifest_digest: hash("disposable-manifest"), configuration_revision: "setup:accepted",
+        state: "preparing", observed_at: "2026-11-29T00:00:00Z", revision: 2 };
+    },
+  };
+  const management = createProjectRuntime({
+    root: f.root, rawBindings: JSON.stringify([binding]), provider,
+    operatorBindings: { [identity.callerId]: identity.operatorId },
+    delivery: { async read() { return { state: closed ? "closed" : "source-work", session_id: sessionId,
+      covered_work_item_ids: [workItemId], cleanup_receipt: closed ? { closed_by: identity.operatorId } : null }; } },
+  });
+  const callerSecret = "project-runtime-settings-test-caller-secret";
+  const app = createApp({
+    config: loadConfig({
+      CALLER_ALLOWED_IDS: identity.callerId,
+      CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [identity.callerId]: callerSecret }),
+      OOS_DELIVERY_WORK_SESSION_CALLER_OPERATOR_BINDINGS_JSON: JSON.stringify({ [identity.callerId]: identity.operatorId }),
+    }),
+    platformOperationService: { projectRuntime: management },
+  });
+  async function request(suffix, { method = "GET", body, operatorId = identity.operatorId } = {}) {
+    const input = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+    Object.assign(input, { url: `/v1/delivery-work-items/${workItemId}/work-session/project-runtime${suffix}`, method,
+      headers: { "x-oos-caller-id": identity.callerId, "x-oos-caller-secret": callerSecret,
+        "x-oos-operator-id": operatorId, "content-type": "application/json" } });
+    let status;
+    let result;
+    await app(input, { writeHead(code) { status = code; }, end(value) { result = JSON.parse(value); } });
+    return { status, result };
+  }
+
+  assert.equal((await request("/settings", { operatorId: "operator:foreign" })).status, 403);
+  assert.equal((await request("/settings/inspection?app_root=elsewhere")).status, 400);
+  const inspected = await request("/settings/inspection");
+  assert.equal(inspected.status, 200);
+  assert.equal(inspected.result.recommended_recipe, "static");
+  assert.equal(inspected.result.scope.app_root, f.command.scope.app_root);
+  assert.equal(inspected.result.scope.repository_id, f.command.scope.repository_id);
+  assert.equal(inspected.result.source_session_id, sessionId);
+  assert.equal(inspected.result.configured, false);
+  assert.equal(saveCount, 0);
+  const command = { command_id: "project-settings:one", source_commit: sourceCommit, expected_revision: null,
+    recipe_id: "static", changes: { development_variables: { APP_MODE: "private-test-value" } } };
+  const send = (suffix, body) => request(suffix, { method: "POST", body });
+  assert.equal((await send("/settings", { ...command, scope: f.command.scope })).status, 400);
+  assert.equal((await send("/settings", { ...command, changes: { app_root: "." } })).status, 400);
+  const result = await send("/settings", command);
+  assert.equal(result.status, 200);
+  assert.equal(result.result.changed, true);
+  assert.equal(result.result.save_command_id, command.command_id);
+  assert.equal(JSON.stringify(result).includes("private-test-value"), false);
+  assert.equal((await request("/settings")).result.setup.configuration_revision, "setup:accepted");
+  assert.equal((await request("/instance")).result.instance, null);
+  assert.equal(saveCount, 1);
+  const { installation_id, project_custody_ref, app_root, environment_ref } = binding.scope;
+  const scopeDigest = canonicalDigest({ installation_id, project_custody_ref, app_root, environment_ref });
+  instance = { revision: 1, last_qualified: null, operation: {
+    operation_id: "project-operation:" + "a".repeat(64), command_id: "project:running",
+    scope_digest: scopeDigest, manifest_digest: hash("disposable-manifest"),
+    configuration_revision: "setup:accepted", observed_at: "2026-11-29T00:00:00Z", revision: 1,
+    state: "ready", instance_ref: "project-runtime:disposable/frontend", owner_receipt_ref: "owner:disposable",
+  } };
+  assert.equal((await request("/instance")).result.instance.operation.state, "ready");
+  assert.equal(controlCount, 0);
+  const stop = { command_id: "stop:requested", action: "stop", expected_revision: 1 };
+  assert.equal((await send("/instance/control", { ...stop, action: "reset" })).status, 400);
+  const stopped = await send("/instance/control", stop);
+  assert.equal(stopped.status, 202);
+  assert.equal(stopped.result.command_id, stop.command_id);
+  assert.equal(controlCount, 1);
+  closed = true;
+  assert.equal((await request("/settings")).result.read_only, true);
+  assert.equal((await send("/settings", command)).status, 409);
+  assert.equal((await send("/instance/control", { command_id: "stop:closed", action: "stop", expected_revision: 1 })).status, 409);
+  mismatched = true;
+  assert.equal((await request("/settings")).status, 502);
+  assert.equal(saveCount, 1);
+  assert.equal(controlCount, 1);
+});
+
 const hash = value => `sha256:${createHash("sha256").update(value).digest("hex")}`;
 
 function fixture(t) {

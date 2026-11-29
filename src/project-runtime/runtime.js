@@ -4,6 +4,7 @@ import { canonicalDigest } from "../delivery-art/canonical-json.js";
 import { normalizeWorkItemId } from "../delivery-art/work-session.js";
 import { HttpError } from "../errors.js";
 import { projectSourceSnapshotSchema } from "./contracts.js";
+import { createProjectRuntimeManagement } from "./management.js";
 import { createProjectRuntimeCommands } from "./source-commands.js";
 
 // Use the source executor's existing bounded Git output size. Platform owns
@@ -76,7 +77,7 @@ export function createProjectRuntime({ root, rawBindings, prototype, delivery, p
     platform: { submit: provider.submitProjectRuntime, read: provider.readProjectRuntime },
   });
 
-  async function selectProject({ callerId, operatorId, requestId, workItemId: inputWorkItemId }, { startingRun = false } = {}) {
+  async function selectAccess({ callerId, operatorId, requestId, workItemId: inputWorkItemId }, { startingRun = false, mutating = false } = {}) {
     authorizedOperator(callerId, operatorId);
     if (inputWorkItemId !== undefined) {
       if (requestId !== undefined) throw unavailable();
@@ -91,12 +92,19 @@ export function createProjectRuntime({ root, rawBindings, prototype, delivery, p
       if (startingRun && closed) {
         throw new HttpError(409, "project_runtime_source_session_closed", "Open an authorized Work Session before starting a new run.");
       }
-      return selection;
+      if (mutating && closed) {
+        throw new HttpError(409, "project_runtime_source_session_closed", "The completed Work Session is read-only. Open the current project before saving or controlling its instance.");
+      }
+      return { binding: selection, sourceSessionId: session.session_id ?? null, readOnly: closed };
     }
     const request = await prototype?.read({ callerId, operatorId, requestId });
     const selection = subjects.get(`prototype:${requestId}`);
     if (!request?.session_id || request.source_request?.owner_preparation || !selection) throw unavailable();
-    return selection;
+    return { binding: selection, sourceSessionId: request.session_id, readOnly: false };
+  }
+
+  async function selectProject(input, options) {
+    return (await selectAccess(input, options)).binding;
   }
 
   async function overview(input) {
@@ -132,5 +140,5 @@ export function createProjectRuntime({ root, rawBindings, prototype, delivery, p
     return commands[advance ? "advance" : "read"]({ ...input, selection });
   }
 
-  return { overview, run, reconcile };
+  return { overview, run, reconcile, ...createProjectRuntimeManagement({ provider, selectAccess }) };
 }
