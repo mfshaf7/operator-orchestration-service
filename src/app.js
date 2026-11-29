@@ -2028,7 +2028,11 @@ async function handleDeliveryArtWorkSessionCommandRead({ config, deliveryArtWork
   assertCallerIdentityBound(caller, "Delivery work-session command reads");
   const operatorId = deliveryWorkSessionOperatorId(request, config, caller);
   assertDeliveryArtWorkSessionService(deliveryArtWorkSessionService);
-  sendJson(response, 200, deliveryArtWorkSessionService.readCommand({ callerId: caller.id, commandId, operatorId, workItemId }));
+  const read = { callerId: caller.id, commandId, operatorId, workItemId };
+  const result = typeof deliveryArtWorkSessionService.readCommandWithRecovery === "function"
+    ? await deliveryArtWorkSessionService.readCommandWithRecovery(read)
+    : deliveryArtWorkSessionService.readCommand(read);
+  sendJson(response, 200, result, { cacheControl: "no-store" });
 }
 
 async function handlePreflightDeliveryArtWorkSession({
@@ -2069,14 +2073,25 @@ async function handleDeliveryArtWorkSessionCommand({
   assertDeliveryArtWorkSessionService(deliveryArtWorkSessionService);
   const body = await readDeliveryArtJsonBody(request);
   assertObject(body.command, "command");
-  const result = await deliveryArtWorkSessionService.execute({
-    action,
-    callerId: caller.id,
-    command: body.command,
-    operatorId,
-    workItemId,
-  });
-  sendJson(response, 200, result);
+  const respondAsync = request.headers.prefer === "respond-async";
+  try {
+    const result = await deliveryArtWorkSessionService.execute({
+      action,
+      callerId: caller.id,
+      command: body.command,
+      operatorId,
+      workItemId,
+      ...(respondAsync ? { onAccepted(acceptance) {
+        if (response.destroyed) return;
+        response.setHeader("Preference-Applied", "respond-async");
+        sendJson(response, 202, acceptance, { cacheControl: "no-store" });
+      } } : {}),
+    });
+    if (!response.headersSent && !response.destroyed) sendJson(response, 200, result);
+  } catch (error) {
+    // An accepted effect records its outcome through the owner command journal.
+    if (!response.headersSent) throw error;
+  }
 }
 
 async function handleDeliveryArtLifecycleContext({
@@ -5808,7 +5823,11 @@ async function handlePlatformOperation({
     return;
   }
   if (action === "source-preparation-read") {
-    sendJson(response, 200, await platformOperationService.readSourcePreparation({ callerId: caller.id, intentId }));
+    const verifyStart = url?.searchParams.get("verify_start") === "true";
+    if ([...url.searchParams].some(([key, value]) => key !== "verify_start" || value !== "true" || url.searchParams.getAll(key).length !== 1)) {
+      throw new HttpError(400, "platform_source_preparation_query_invalid", "Choose the current repository access review.");
+    }
+    sendJson(response, 200, await platformOperationService.readSourcePreparation({ callerId: caller.id, intentId, ...(verifyStart ? { verifyStart } : {}) }), { cacheControl: "no-store" });
     return;
   }
   if (action === "catalog") {
@@ -7300,7 +7319,7 @@ export function createApp({
       }
       if (request.method === "GET" && /^\/v1\/platform-operations\/source-preparations\/[^/]+$/.test(url.pathname)) {
         await handlePlatformOperation({ action: "source-preparation-read", intentId: decodeURIComponent(url.pathname.split("/")[4]),
-          config, platformOperationService, request, response });
+          config, platformOperationService, request, response, url });
         return;
       }
 

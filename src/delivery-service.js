@@ -1219,10 +1219,14 @@ export function createDeliveryService({
       }
       // Cheap local custody read, not per-item source/Git/provider inspection.
       // Only expose sessions belonging to this authenticated broker caller.
-      const sessions = workSessionStore ? workSessionStore.listSessions() : null;
+      const inventory = workSessionStore?.sessionInventory();
+      const sessions = inventory?.sessions ?? null;
       if (sessions && sessions.length > 8192) throw new HttpError(502, "delivery_session_overview_limit", "Delivery session overview exceeds its bounded limit.");
       for (const item of initiatives) {
         const scoped = sessions?.filter(session => session.delivery_id === toDeliveryId(item.epic.id) && session.caller_id === callerId) ?? [];
+        if (inventory?.unavailable.has(null) || inventory?.unavailable.has(toDeliveryId(item.epic.id))) {
+          item.work_session_read_unavailable = true;
+        }
         item.work_sessions = sessions === null ? null : scoped.map(session => ({
           session_id: session.session_id,
           work_item_ids: session.covered_work_item_ids,

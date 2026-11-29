@@ -2842,11 +2842,11 @@ test("read-only Delivery overview promotes a recorded session only while its sco
       async updateWorkPackage() { assert.fail("The overview cannot write to OpenProject."); },
     },
     workSessionStore: {
-      listSessions() {
-        return [{
+      sessionInventory() {
+        return { sessions: [{
           delivery_id: "delivery-42", caller_id: callerId, session_id: "work-session:delivery-42:test",
           covered_work_item_ids: [`work-item-${coveredWorkItem}`],
-        }];
+        }], unavailable: new Set() };
       },
     },
   });

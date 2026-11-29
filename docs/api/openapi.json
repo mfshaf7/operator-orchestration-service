@@ -7581,6 +7581,18 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "respond-async"
+              ]
+            },
+            "description": "Request an early acknowledgement after the exact command has been durably recorded."
           }
         ],
         "requestBody": {
@@ -7663,6 +7675,45 @@
                     "state": "unpushed",
                     "upstream_commit": null
                   }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The exact command was recorded. Read its original command result to follow completion.",
+            "headers": {
+              "Preference-Applied": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "respond-async"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "command_id",
+                    "state"
+                  ],
+                  "properties": {
+                    "command_id": {
+                      "type": "string",
+                      "pattern": "^work-session-command:[A-Za-z0-9._:-]+$",
+                      "maxLength": 200
+                    },
+                    "state": {
+                      "const": "pending"
+                    }
+                  }
+                },
+                "example": {
+                  "command_id": "work-session-command:example",
+                  "state": "pending"
                 }
               }
             }
@@ -7757,6 +7808,18 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "respond-async"
+              ]
+            },
+            "description": "Request an early acknowledgement after the exact command has been durably recorded."
           }
         ],
         "requestBody": {
@@ -7839,6 +7902,45 @@
                     "state": "unpushed",
                     "upstream_commit": null
                   }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The exact command was recorded. Read its original command result to follow completion.",
+            "headers": {
+              "Preference-Applied": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "respond-async"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "command_id",
+                    "state"
+                  ],
+                  "properties": {
+                    "command_id": {
+                      "type": "string",
+                      "pattern": "^work-session-command:[A-Za-z0-9._:-]+$",
+                      "maxLength": 200
+                    },
+                    "state": {
+                      "const": "pending"
+                    }
+                  }
+                },
+                "example": {
+                  "command_id": "work-session-command:example",
+                  "state": "pending"
                 }
               }
             }
@@ -7933,6 +8035,18 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "respond-async"
+              ]
+            },
+            "description": "Request an early acknowledgement after the exact command has been durably recorded."
           }
         ],
         "requestBody": {
@@ -8015,6 +8129,45 @@
                     "state": "unpushed",
                     "upstream_commit": null
                   }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The exact command was recorded. Read its original command result to follow completion.",
+            "headers": {
+              "Preference-Applied": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "respond-async"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "command_id",
+                    "state"
+                  ],
+                  "properties": {
+                    "command_id": {
+                      "type": "string",
+                      "pattern": "^work-session-command:[A-Za-z0-9._:-]+$",
+                      "maxLength": 200
+                    },
+                    "state": {
+                      "const": "pending"
+                    }
+                  }
+                },
+                "example": {
+                  "command_id": "work-session-command:example",
+                  "state": "pending"
                 }
               }
             }
@@ -15137,6 +15290,18 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "respond-async"
+              ]
+            },
+            "description": "Request an early acknowledgement after the exact command has been durably recorded."
           }
         ],
         "requestBody": {
@@ -15219,6 +15384,45 @@
                     "state": "unpushed",
                     "upstream_commit": null
                   }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The exact command was recorded. Read its original command result to follow completion.",
+            "headers": {
+              "Preference-Applied": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "respond-async"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "command_id",
+                    "state"
+                  ],
+                  "properties": {
+                    "command_id": {
+                      "type": "string",
+                      "pattern": "^work-session-command:[A-Za-z0-9._:-]+$",
+                      "maxLength": 200
+                    },
+                    "state": {
+                      "const": "pending"
+                    }
+                  }
+                },
+                "example": {
+                  "command_id": "work-session-command:example",
+                  "state": "pending"
                 }
               }
             }
@@ -15536,6 +15740,18 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "respond-async"
+              ]
+            },
+            "description": "Request an early acknowledgement after the exact command has been durably recorded."
           }
         ],
         "requestBody": {
@@ -15618,6 +15834,45 @@
                     "state": "unpushed",
                     "upstream_commit": null
                   }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The exact command was recorded. Read its original command result to follow completion.",
+            "headers": {
+              "Preference-Applied": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "respond-async"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "command_id",
+                    "state"
+                  ],
+                  "properties": {
+                    "command_id": {
+                      "type": "string",
+                      "pattern": "^work-session-command:[A-Za-z0-9._:-]+$",
+                      "maxLength": 200
+                    },
+                    "state": {
+                      "const": "pending"
+                    }
+                  }
+                },
+                "example": {
+                  "command_id": "work-session-command:example",
+                  "state": "pending"
                 }
               }
             }
@@ -17625,6 +17880,18 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "respond-async"
+              ]
+            },
+            "description": "Request an early acknowledgement after the exact command has been durably recorded."
           }
         ],
         "requestBody": {
@@ -17717,6 +17984,45 @@
                     "state": "unpushed",
                     "upstream_commit": null
                   }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The exact command was recorded. Read its original command result to follow completion.",
+            "headers": {
+              "Preference-Applied": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "respond-async"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "command_id",
+                    "state"
+                  ],
+                  "properties": {
+                    "command_id": {
+                      "type": "string",
+                      "pattern": "^work-session-command:[A-Za-z0-9._:-]+$",
+                      "maxLength": 200
+                    },
+                    "state": {
+                      "const": "pending"
+                    }
+                  }
+                },
+                "example": {
+                  "command_id": "work-session-command:example",
+                  "state": "pending"
                 }
               }
             }
@@ -25343,7 +25649,7 @@
         ],
         "summary": "Recover one caller-owned canonical source preparation",
         "operationId": "getSourceCredentialPreparation",
-        "description": "Reads the original immutable scope and retained approval/receipt metadata without issuing, renewing or altering source state.",
+        "description": "Reads the retained scope and approval. Optionally checks whether an unbound Delivery approval still applies to the prospective session and whether its temporary credential needs renewal. This read does not issue or renew access.",
         "parameters": [
           {
             "name": "intent_id",
@@ -25354,15 +25660,33 @@
               "minLength": 1,
               "maxLength": 256
             }
+          },
+          {
+            "name": "verify_start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Retained canonical source preparation.",
+            "description": "Retained canonical source preparation with an access verdict when verify_start is requested.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SourceCredentialPreparation"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SourceCredentialPreparation"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SourceCredentialStartAccess"
+                    }
+                  ]
                 },
                 "example": {
                   "schema_version": 1,
@@ -39390,6 +39714,10 @@
                       "type": "string",
                       "format": "date-time",
                       "description": "Original expected revision for an accepted, resumable rebuild command."
+                    },
+                    "recovery_required": {
+                      "type": "boolean",
+                      "description": "The accepted command is still pending and its executor no longer holds the command lock. Inspect owner state before any further action."
                     },
                     "publication": {
                       "type": "object",
@@ -106309,6 +106637,165 @@
           "expected_revision"
         ],
         "additionalProperties": false
+      },
+      "SourceCredentialStartAccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "workflow_id",
+          "intent_id",
+          "source_intent",
+          "source_intent_digest",
+          "session_id",
+          "created_at",
+          "operation_refs",
+          "start_decision",
+          "authorization",
+          "authority",
+          "secret_values_embedded",
+          "start_access"
+        ],
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "workflow_id": {
+            "const": "source-credential-preparation"
+          },
+          "intent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]*$"
+          },
+          "source_intent": {
+            "$ref": "#/components/schemas/SourceCredentialOperationIntent"
+          },
+          "source_intent_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "session_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "operation_refs": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "issue",
+              "revoke"
+            ],
+            "properties": {
+              "issue": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revoke": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "start_decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryArtWorkSessionDecisionV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authorization": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "approval_ref",
+              "credential_receipt"
+            ],
+            "properties": {
+              "state": {
+                "enum": [
+                  "prepared",
+                  "approved",
+                  "expired",
+                  "revocation-requested",
+                  "revoked"
+                ]
+              },
+              "approval_ref": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "credential_receipt": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SourceCredentialOperationReceipt"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "authority": {
+            "const": "operator-orchestration-service"
+          },
+          "secret_values_embedded": {
+            "const": false
+          },
+          "start_access": {
+            "enum": [
+              "active",
+              "renewal-required",
+              "scope-changed"
+            ]
+          }
+        }
       }
     }
   }
