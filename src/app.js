@@ -102,10 +102,12 @@ function assertProposalWorkflowConfigured(config) {
 function sendJson(response, statusCode, body, {
   contentType = "application/json",
   vary = null,
+  cacheControl = null,
 } = {}) {
   response.writeHead(statusCode, {
     "Content-Type": contentType,
     ...(vary ? { Vary: vary } : {}),
+    ...(cacheControl ? { "Cache-Control": cacheControl } : {}),
   });
   response.end(JSON.stringify(body));
 }
@@ -4029,14 +4031,53 @@ async function handleSavedProjectRuntime({ action, config, projectRuntime, reque
     sourceRevision: sourceRevisionDigest(result), sourceTimestamp: new Date().toISOString(),
   }));
   if (["settings", "inspectSettings", "instance"].includes(action)) {
-    const allowedQuery = action === "settings" ? ["configuration_revision"] : [];
+    const allowedQuery = action === "settings" ? ["configuration_revision"]
+      : action === "instance" ? ["include_reset_confirmation"] : [];
     if ([...url.searchParams.keys()].some(key => !allowedQuery.includes(key) || url.searchParams.getAll(key).length !== 1)) {
       throw new HttpError(400, "project_runtime_query_invalid", "Choose one recorded project settings revision.");
     }
     const configurationRevision = url.searchParams.get("configuration_revision") ?? undefined;
-    const result = await projectRuntime[action]({ ...identity, configurationRevision });
+    const confirmation = url.searchParams.get("include_reset_confirmation");
+    if (confirmation !== null && !["true", "false"].includes(confirmation)) {
+      throw new HttpError(400, "project_runtime_query_invalid", "Choose whether to include Reset confirmation.");
+    }
+    const selectors = configurationRevision ? { configuration_revision: configurationRevision }
+      : confirmation !== null ? { include_reset_confirmation: confirmation === "true" } : {};
+    const result = await projectRuntime[action]({ ...identity, configurationRevision, includeResetConfirmation: confirmation === "true" });
     const suffix = action === "inspectSettings" ? "settings/inspection" : action;
-    publishRead(result, `${projectRef}/${suffix}`, configurationRevision ? { configuration_revision: configurationRevision } : {});
+    publishRead(result, `${projectRef}/${suffix}`, selectors);
+    return;
+  }
+  if (["instances", "readInstanceOperation", "instanceLogs"].includes(action)) {
+    const params = url.searchParams;
+    const allowed = action === "instances" ? ["after", "limit"]
+      : action === "instanceLogs" ? ["operation_id", "stream", "lines", "byte_limit"] : ["operation_id"];
+    const integers = ["limit", "lines", "byte_limit"];
+    if ([...params.keys()].some(key => !allowed.includes(key) || params.getAll(key).length !== 1 ||
+        integers.includes(key) && !/^[1-9][0-9]*$/.test(params.get(key)))) {
+      throw new HttpError(400, "project_runtime_query_invalid", "Choose a valid instance or log selection.");
+    }
+    if (action === "instances") {
+      const after = params.get("after");
+      const limit = Number(params.get("limit") ?? 20);
+      publishRead(await projectRuntime.instances({ ...identity, after, limit }),
+        `${projectRef}/instances`, { after, limit });
+      return;
+    }
+    const operationId = params.get("operation_id") ?? undefined;
+    const commandId = decodeURIComponent(url.pathname.split("/").at(action === "instanceLogs" ? -2 : -1));
+    const selection = { ...identity, commandId, operationId };
+    if (action === "instanceLogs") {
+      const stream = params.get("stream") ?? "primary";
+      const lines = Number(params.get("lines") ?? 100);
+      const byteLimit = Number(params.get("byte_limit") ?? 16_384);
+      // Log text is for the authenticated user viewing it, outside source projections.
+      sendJson(response, 200, await projectRuntime.instanceLogs({ ...selection, stream, lines, byteLimit }),
+        { cacheControl: "no-store" });
+      return;
+    }
+    publishRead(await projectRuntime.readInstanceOperation(selection), `${projectRef}/instance/commands/${commandId}`,
+      operationId === undefined ? {} : { operation_id: operationId });
     return;
   }
   if (action === "overview") {
@@ -6617,6 +6658,18 @@ export function createApp({
         await handleSavedProjectRuntime({ action: "instance", config, projectRuntime: platformOperationService?.projectRuntime,
           request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
       }
+      if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/instances$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "instances", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/instance\/commands\/[^/]+\/logs$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "instanceLogs", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/instance\/commands\/[^/]+$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "readInstanceOperation", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
       if (request.method === "POST" && /^\/v1\/prototype-source-requests\/[^/]+\/project-runtime\/instance\/control$/.test(url.pathname)) {
         await handleSavedProjectRuntime({ action: "controlInstance", config, projectRuntime: platformOperationService?.projectRuntime,
           request, requestId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
@@ -6635,6 +6688,18 @@ export function createApp({
       }
       if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/instance$/.test(url.pathname)) {
         await handleSavedProjectRuntime({ action: "instance", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/instances$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "instances", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/instance\/commands\/[^/]+\/logs$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "instanceLogs", config, projectRuntime: platformOperationService?.projectRuntime,
+          request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
+      }
+      if (request.method === "GET" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/instance\/commands\/[^/]+$/.test(url.pathname)) {
+        await handleSavedProjectRuntime({ action: "readInstanceOperation", config, projectRuntime: platformOperationService?.projectRuntime,
           request, workItemId: decodeURIComponent(url.pathname.split("/")[3]), response, url }); return;
       }
       if (request.method === "POST" && /^\/v1\/delivery-work-items\/[^/]+\/work-session\/project-runtime\/instance\/control$/.test(url.pathname)) {
