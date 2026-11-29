@@ -9,7 +9,7 @@ import addFormats from "ajv-formats";
 import { canonicalDigest, canonicalStringify } from "./canonical-json.js";
 import { createBoundedSourceActions, normalizeBoundedSourceCommand } from "../source-authoring/bounded-actions.js";
 import { createEditorAssistant, editorContext } from "../source-authoring/editor-assistant.js";
-import { createOperatorDraftEditor, sourcePatchFieldSchema, sourcePatchRestriction } from "../source-authoring/operator-drafts.js";
+import { createOperatorDraftEditor, deliveryEditorBase, sourcePatchFieldSchema, sourcePatchRestriction } from "../source-authoring/operator-drafts.js";
 import { validSourcePatch } from "../source-authoring/source-text-patch.js";
 import { normalizeWorkItemId } from "./work-session.js";
 
@@ -123,6 +123,7 @@ function attemptProjection(attempt) {
     change_set: attempt.change_set
       ? {
           change_set_id: attempt.change_set.change_set_id,
+          base_commit: attempt.change_set.base_commit,
           digest: attempt.change_set_digest,
           commit_message: attempt.change_set.commit_message,
           operations: attempt.change_set.operations.map((operation) => ({
@@ -391,6 +392,17 @@ export function createDeliveryArtSourceRealizationService({
     return record;
   }
 
+  async function assertFollowUpOpen(session, record) {
+    if (deliveryEditorBase(session, record) === session.landing_unit.base_commit) return;
+    const status = await workSessionController.status(session.covered_work_item_ids[0]);
+    if (status.session_id !== session.session_id || status.pull_request?.state === "merged" ||
+        status.facts?.pull_request === "merged" || ["blocked", "closed", "closeout-required", "cleanup-required",
+          "cleanup-blocked", "recovery-recorded"].includes(status.state)) {
+      throw new DeliveryArtSourceRealizationError("delivery_art_source_realization_follow_up_unavailable",
+        "This Work Session can no longer accept changes. Read the current session before editing.", { statusCode: 409 });
+    }
+  }
+
   function revision() {
     return clock().toISOString();
   }
@@ -418,7 +430,8 @@ export function createDeliveryArtSourceRealizationService({
   async function read({ callerId, operatorId, workItemId }) {
     const session = sessionFor(workItemId);
     assertIdentity(session, callerId, operatorId);
-    const projection = project(readRecord(session) ?? {
+    const record = readRecord(session);
+    const projection = project(record ?? {
       schema_version: 1,
       artifact_type: "delivery_art_source_realization_record",
       session_id: session.session_id,
@@ -426,7 +439,10 @@ export function createDeliveryArtSourceRealizationService({
       attempts: [],
       revision: session.updated_at ?? session.created_at ?? null,
     }, configured);
-    return retainedSource(session, workItemId) ? { ...projection, retained_draft_available: true } : projection;
+    const editorBase = deliveryEditorBase(session, record);
+    return { ...projection,
+      ...(editorBase !== session.landing_unit.base_commit ? { editor_base_commit: editorBase } : {}),
+      ...(retainedSource(session, workItemId) ? { retained_draft_available: true } : {}) };
   }
 
   // Historical acknowledgements are reads, not fresh source authority. A lost
@@ -617,11 +633,17 @@ export function createDeliveryArtSourceRealizationService({
       }
       return readRecord(session);
     },
-    revision, sessionFor, sourceAdapter, store, writeRecord,
+    revision, sessionFor, sourceAdapter: {
+      applySourceRealization: async (session, changeSet) => {
+        await assertFollowUpOpen(session, readRecord(session));
+        return sourceAdapter.applySourceRealization(session, changeSet);
+      },
+    }, store, writeRecord,
     error: (code, message, options) => new DeliveryArtSourceRealizationError(`delivery_art_source_realization_${code}`, message, options),
   });
   const bind = action => args => actions[action]({ ...args, subjectRef: args.workItemId });
   const save = createOperatorDraftEditor({ enabled: configured, sessionFor, assertIdentity, allowPatch: true,
+    followUp: true, editorBase: deliveryEditorBase, assertEditable: assertFollowUpOpen,
     readRecord: (session, workItemId) => readRecord(session) ?? { schema_version: 1, artifact_type: "delivery_art_source_realization_record",
       session_id: session.session_id, work_item_id: normalizeWorkItemId(workItemId), attempts: [], revision: session.updated_at ?? session.created_at },
     writeRecord, withLock: withActiveSourceLock,
@@ -629,10 +651,11 @@ export function createDeliveryArtSourceRealizationService({
     readArtifact: (session, reference) => store.readArtifact(session, reference),
     validateDraft: async (session, changeSet, command) => {
       if (command.objective.length < 20 || command.objective.length > 12000) throw new DeliveryArtSourceRealizationError("delivery_art_source_realization_draft_invalid", "Keep the bounded Delivery source objective between 20 and 12000 characters.");
-      assertChangeSet(changeSet, { baseCommit: session.landing_unit.base_commit, objectiveDigest: changeSet.objective_digest, sessionId: session.session_id, allowPatch: true });
+      const baseCommit = deliveryEditorBase(session, readRecord(session));
+      assertChangeSet(changeSet, { baseCommit, objectiveDigest: changeSet.objective_digest, sessionId: session.session_id, allowPatch: true });
       if (typeof sourceAdapter.validateSourceRealization !== "function") throw new DeliveryArtSourceRealizationError("delivery_art_source_realization_runtime_unavailable", "The source owner has not commissioned operator draft validation.", { statusCode: 503 });
       const result = await sourceAdapter.validateSourceRealization(session, changeSet);
-      if (result?.valid !== true || result.session_id !== session.session_id || result.base_commit !== session.landing_unit.base_commit || result.change_set_digest !== canonicalDigest(changeSet)) {
+      if (result?.valid !== true || result.session_id !== session.session_id || result.base_commit !== baseCommit || result.change_set_digest !== canonicalDigest(changeSet)) {
         throw new DeliveryArtSourceRealizationError("delivery_art_source_realization_validation_mismatch", "The owner draft preflight does not match the exact source session and content.", { statusCode: 502 });
       }
     },
@@ -642,6 +665,7 @@ export function createDeliveryArtSourceRealizationService({
   });
   async function files({ callerId, operatorId, workItemId, requestedPaths = [], startLine }) {
     const session = sessionFor(workItemId); assertIdentity(session, callerId, operatorId);
+    await assertFollowUpOpen(session, readRecord(session));
     return sourceAdapter.captureRealizationContext(session, { requestedPaths, treeOnly: requestedPaths.length === 0, startLine });
   }
   function retainedSource(active, workItemId) {
@@ -667,7 +691,7 @@ export function createDeliveryArtSourceRealizationService({
     const attempt = record?.attempts.at(-1);
     if (!attempt?.change_set) throw new DeliveryArtSourceRealizationError("delivery_art_source_realization_draft_missing", "No retained source draft is available.", { statusCode: 404 });
     if (retained && (attempt.change_set.session_id !== session.session_id ||
-        attempt.change_set.base_commit !== session.landing_unit.base_commit ||
+        attempt.change_set.base_commit !== deliveryEditorBase(session, record) ||
         canonicalDigest(attempt.change_set) !== attempt.change_set_digest)) {
       throw new DeliveryArtSourceRealizationError("delivery_art_source_realization_draft_integrity", "The retained source draft could not be verified.", { statusCode: 503 });
     }
@@ -682,8 +706,9 @@ export function createDeliveryArtSourceRealizationService({
     async binding(args) {
       const session = sessionFor(args.workItemId); assertIdentity(session, args.callerId, args.operatorId);
       const value = await read(args), record = readRecord(session), attempt = record?.attempts.at(-1);
+      await assertFollowUpOpen(session, record);
       return { session, args, sessionId: session.session_id, revision: value.revision, state: value.state,
-        draftDigest: value.attempt?.change_set?.digest ?? null, base: session.landing_unit.base_commit,
+        draftDigest: value.attempt?.change_set?.digest ?? null, base: deliveryEditorBase(session, record),
         objective: attempt?.objective ?? attempt?.request?.objective ?? args.input.prompt,
         objectiveDigest: attempt?.objective_digest ?? canonicalDigest(args.input.prompt), operatorId: args.operatorId,
         profileId, modelCaller: "operator-orchestration-service/source-realization", workflow: "source-realization", scope: null };

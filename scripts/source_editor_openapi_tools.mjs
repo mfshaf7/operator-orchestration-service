@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { MAX_PATCH_FILE_BYTES } from '../src/source-authoring/source-text-patch.js';
 const ref=name=>({$ref:`#/components/schemas/${name}`});
 const closed=(properties,required=Object.keys(properties))=>({type:'object',additionalProperties:false,properties,required});
 const id={type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$'};
@@ -18,7 +19,7 @@ const provenance=closed({origin:{enum:['operator','operator-amended-model']},inp
   previous_draft_digest:nullable(digest),original_model:nullable({type:'object',description:'Original owner-validated model metadata is lineage only; it does not attest operator-edited bytes.'})});
 const file=closed({path:{type:'string',maxLength:240},content:{type:'string',maxLength:65536},content_digest:digest,size_bytes:{type:'integer',minimum:0,maximum:65536},
   region:closed({start_line:{type:'integer',minimum:1},end_line:{type:'integer',minimum:1},total_lines:{type:'integer',minimum:1},
-    offset_utf16:{type:'integer',minimum:0},baseline_digest:digest,baseline_bytes:{type:'integer',minimum:0,maximum:262144}})},
+    offset_utf16:{type:'integer',minimum:0},baseline_digest:digest,baseline_bytes:{type:'integer',minimum:0,maximum:MAX_PATCH_FILE_BYTES}})},
   ['path','content','content_digest','size_bytes']);
 const assistantRequest=JSON.parse(readFileSync(new URL('../contracts/delivery-art-work-session/source-editor-assistant-request.schema.json',import.meta.url),'utf8'));delete assistantRequest.$schema;
 const assistantOutput=JSON.parse(readFileSync(new URL('../contracts/delivery-art-work-session/source-editor-assistance.schema.json',import.meta.url),'utf8'));delete assistantOutput.$schema;delete assistantOutput.$id;
@@ -77,7 +78,7 @@ export function sourceEditorPaths(){
     paths[base+'/files']={get:{...surface,operationId:prefix+'EditorFiles',summary:'Inspect bounded exact-base source files',
       description:'Reads only this authenticated owner session. With no path selectors return its bounded file tree and no source bytes; select at most48 distinct paths for text. No credential renewal, model invocation or source mutation.',
       parameters:[...parameters,{name:'path',in:'query',required:false,style:'form',explode:true,schema:{type:'array',maxItems:48,uniqueItems:true,items:{type:'string',minLength:1,maxLength:240}}},
-        ...(!prototype?[{name:'line',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:262144},description:'With one path, read up to 40 lines and bind the exact file digest for a manual section edit.'}]:[])],responses:responses('SourceEditorFiles')}};
+        ...(!prototype?[{name:'line',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:MAX_PATCH_FILE_BYTES},description:'With one path, read up to 40 lines and bind the exact file digest for a manual section edit.'}]:[])],responses:responses('SourceEditorFiles')}};
     const properties={realization:ref('OperatorSourceDraftCommand')};
     paths[base+'/assist']={post:{...surface,operationId:prefix+'SourceAssistant',summary:'Ask about selected source or propose inert file edits',
       description:'Explicit caller-bound selected files and unsaved buffers enter CGG and the configured source-authoring model. Replies cannot save, accept or apply source. Original retries retain immutable input and owner evidence.',parameters,

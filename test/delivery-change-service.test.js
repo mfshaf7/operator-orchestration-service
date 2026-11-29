@@ -225,6 +225,28 @@ test("Delivery change applies once and replays its durable event", async () => {
   assert.equal(target.activities.length, 2);
 });
 
+test("repository corrections bind the exact work item and require its unstarted guard", async () => {
+  const target = harness();
+  const result = await target.service.applyCommand({
+    callerId: "governance-operations-console",
+    command: command({
+      operation: {
+        type: "revise_work_item",
+        payload: {
+          work_item_id: "work-item-1028",
+          changes: { owner_repo: "operator-orchestration-service" },
+        },
+      },
+    }),
+    deliveryId: "delivery-886",
+  });
+  assert.equal(result.status, "applied");
+  const { input } = target.calls.find(call => call.operation === "revise");
+  assert.equal(input.workItemId, "work-item-1028");
+  assert.equal(input.ownerRepo, "operator-orchestration-service");
+  assert.equal(input.requireUnstartedRepositoryCorrection, true);
+});
+
 test("Unconfirmed Execution writes with a changed source require work structure inspection", async () => {
   const target = harness({ lostWriteAcknowledgement: true });
   const input = { callerId: "governance-operations-console", deliveryId: "delivery-886", command: command() };

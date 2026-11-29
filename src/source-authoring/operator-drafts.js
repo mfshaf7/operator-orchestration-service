@@ -26,7 +26,7 @@ export function assertOperatorDraftCommand(value, error, allowPatch = false) {
   return structuredClone(value);
 }
 
-export function readAcknowledgedProjectDraft({ session, source, record, readArtifact, error }) {
+export function readAcknowledgedProjectDraft({ session, source, record, readArtifact, error, baseCommit = session.landing_unit.base_commit }) {
   const draft = record?.attempts?.at(-1);
   const save = draft?.operator_draft &&
     record.operator_saves?.find(entry => entry.command_id === draft.operator_draft.command_id);
@@ -34,7 +34,7 @@ export function readAcknowledgedProjectDraft({ session, source, record, readArti
       !draft.change_set || draft.change_set_digest !== source.change_set_digest ||
       canonicalDigest(draft.change_set) !== source.change_set_digest ||
       draft.change_set.session_id !== session.session_id ||
-      draft.change_set.base_commit !== session.landing_unit.base_commit) {
+      draft.change_set.base_commit !== baseCommit) {
     throw error("saved_revision_unavailable", "The original source selection must match the current acknowledged save.", { statusCode: 409 });
   }
   const acknowledgement = readArtifact(session, save.ack_ref);
@@ -45,9 +45,26 @@ export function readAcknowledgedProjectDraft({ session, source, record, readArti
   return { revision: record.revision, change_set: draft.change_set };
 }
 
+export function deliveryEditorBase(session, record) {
+  let base = session.landing_unit.base_commit;
+  for (const attempt of record?.attempts ?? []) {
+    if (attempt.state !== "source-created") continue;
+    const { receipt_digest, ...receipt } = attempt.source_receipt ?? {};
+    if (receipt.session_id !== session.session_id || receipt.outcome !== "committed" || receipt.base_commit !== base ||
+        receipt.change_set_digest !== attempt.change_set_digest || attempt.change_set?.base_commit !== base ||
+        canonicalDigest(attempt.change_set) !== receipt.change_set_digest || canonicalDigest(receipt) !== receipt_digest ||
+        !/^[a-f0-9]{40}$/.test(receipt.head_commit ?? "")) {
+      throw new Error("The applied source history does not prove the current editor revision.");
+    }
+    base = receipt.head_commit;
+  }
+  return base;
+}
+
 export function createOperatorDraftEditor({ enabled, sessionFor, assertIdentity, readRecord, writeRecord,
   withLock, putArtifact, readArtifact, validateDraft, project, nextRevision, clock = () => new Date(),
-  canonicalObjective = () => null, assertEditable = () => {}, commitRecord = null, allowPatch = false, error }) {
+  canonicalObjective = () => null, assertEditable = () => {}, commitRecord = null, allowPatch = false,
+  editorBase = session => session.landing_unit.base_commit, followUp = false, error }) {
   return async function save({ callerId, operatorId, subjectRef, request: input }) {
     const command = assertOperatorDraftCommand(input, error, allowPatch);
     const session = await sessionFor(subjectRef);
@@ -67,14 +84,15 @@ export function createOperatorDraftEditor({ enabled, sessionFor, assertIdentity,
         return { ...acknowledgement, replayed: true };
       }
       if (!enabled) throw error("runtime_unavailable", "The owner source composition is unavailable.", { statusCode: 503 });
-      await assertEditable(session);
+      await assertEditable(session, current);
       const prior = current.attempts.at(-1) ?? null;
       const editing = prior?.state === "draft-ready";
       if (current.revision !== command.expected_revision ||
           command.expected_change_set_digest !== (editing ? prior.change_set_digest : null)) {
         throw error("revision_stale", "Reload the current owner draft before saving; its revision or digest changed.", { statusCode: 409 });
       }
-      if (prior && !["draft-ready", "failed", "cancelled"].includes(prior.state)) {
+      if (prior && !["draft-ready", "failed", "cancelled"].includes(prior.state) &&
+          !(followUp && prior.state === "source-created")) {
         throw error("draft_not_editable", "Recover or finish the original source action before editing its draft.", { statusCode: 409 });
       }
       if (command.retry_of !== (!editing && prior ? prior.request_id : null)) {
@@ -95,7 +113,7 @@ export function createOperatorDraftEditor({ enabled, sessionFor, assertIdentity,
         throw error("timeline_invalid", "Draft save time is outside the current source-session timeline.", { statusCode: 409 });
       }
       const changeSet = { schema_version: 1, change_set_id: `operator-change-set:${commandDigest.slice(7)}`,
-        session_id: session.session_id, base_commit: session.landing_unit.base_commit,
+        session_id: session.session_id, base_commit: editorBase(session, current),
         objective_digest: objectiveDigest, commit_message: command.commit_message, operations: command.operations };
       // The same owner executor performs the exact read-only path/base/digest
       // preflight used by apply. Invalid input cannot poison the private draft.

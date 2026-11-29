@@ -2280,6 +2280,33 @@ test("repairDeliveryPlan rejects decommit when open child scope still exists", a
   );
 });
 
+test("a repository correction reads the current Work Session under the work item mutation lock", async () => {
+  const service = createDeliveryService({
+    audit: createAudit(),
+    openProjectClient: {
+      updateDeliveryWorkItem() { assert.fail("A started story cannot change its repository."); },
+    },
+    workSessionStore: {
+      withLock(key, run) {
+        assert.equal(key, "mutation:work-item-56");
+        return run();
+      },
+      readByAlias(alias) {
+        assert.equal(alias, "work-item-56");
+        return { session_id: "existing-session" };
+      },
+    },
+  });
+
+  await assert.rejects(service.updateDeliveryWorkItem({
+    callerId: "governance-operations-console",
+    correlationId: "repository-correction",
+    ownerRepo: "operator-orchestration-service",
+    requireUnstartedRepositoryCorrection: true,
+    workItemId: "work-item-56",
+  }), { code: "delivery_repository_session_exists" });
+});
+
 test("updateDeliveryWorkItem returns a broker projection with work-item id", async () => {
   const audit = createAudit();
   const calls = [];

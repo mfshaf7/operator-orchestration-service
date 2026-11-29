@@ -9921,6 +9921,7 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       plannedBusinessValue,
       recordId,
       remainingWork,
+      requireUnstartedRepositoryCorrection = false,
       responsibleLogin,
       riskDisposition,
       riskOwner,
@@ -9978,6 +9979,15 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
         readCustomFieldValueFromSchemaEntry(currentPayload, customFieldMap.get("Iteration")),
       );
       const currentTypeName = workPackageTypeName(currentPayload);
+      if (requireUnstartedRepositoryCorrection &&
+          (currentTypeName.toLowerCase() !== "user story" || !["new", "ready"].includes(currentStatus.toLowerCase()))) {
+        throw new OpenProjectError(
+          "validation_failure",
+          "A repository can be corrected here only for an unstarted story.",
+          422,
+          "delivery_repository_story_started",
+        );
+      }
       const currentParentId = parseWorkPackageIdFromHref(currentPayload?._links?.parent?.href);
       const parentPayload = currentParentId
         ? await getWorkPackagePayload(currentParentId)

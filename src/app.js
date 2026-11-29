@@ -1,6 +1,7 @@
 import { summarizePrototypeOverview } from "./prototype-landing/overview.js";
 import { createDeliveryHistoryReader } from "./delivery-history-reader.js";
 import { SavedWorkError } from "./saved-work/store.js";
+import { MAX_PATCH_FILE_BYTES } from "./source-authoring/source-text-patch.js";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -2116,7 +2117,7 @@ async function handleDeliveryArtSourceRealization({
   if (["read", "files", "draft"].includes(action)) {
     const requestedPaths = action === "files" ? sourceFileSelectors(url, ["line"]) : [];
     const lines = action === "files" ? url.searchParams.getAll("line") : [];
-    if (lines.length && (lines.length !== 1 || requestedPaths.length !== 1 || !/^[1-9]\d{0,5}$/.test(lines[0]) || Number(lines[0]) > 262144)) {
+    if (lines.length && (lines.length !== 1 || requestedPaths.length !== 1 || !/^[1-9]\d{0,6}$/.test(lines[0]) || Number(lines[0]) > MAX_PATCH_FILE_BYTES)) {
       throw new HttpError(400, "source_file_selector_invalid", "Choose one file and a valid starting line.");
     }
     const startLine = lines.length ? Number(lines[0]) : undefined;

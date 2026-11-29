@@ -275,7 +275,7 @@ export function createDeliveryChangeService({
     });
   }
 
-  async function dispatch(command, callerId) {
+  async function dispatch(command, callerId, source) {
     const payload = command.operation.payload;
     const note = operationNote(command);
     switch (command.operation.type) {
@@ -299,7 +299,7 @@ export function createDeliveryChangeService({
           type: payload.type,
           workNote: payload.work_note,
         });
-      case "revise_work_item":
+      case "revise_work_item": {
         if (workItemId(payload.work_item_id) === `work-item-${parseDeliveryId(command.delivery_id)}`) {
           const allowed = new Set(["subject", "description", "clear_description", "owner_repo", "status", "target_pi", "assignee_login", "responsible_login", "nfr_category"]);
           const unsupported = Object.keys(payload.changes).filter(key => !allowed.has(key));
@@ -312,13 +312,21 @@ export function createDeliveryChangeService({
             ...changes,callerId,correlationId:command.command_id,recordId:command.delivery_id,workNote:payload.work_note,
           });
         }
+        const target = findWorkItem(source.execution_tree, Number(workItemId(payload.work_item_id).slice(10)));
+        const repositoryCorrection = Object.hasOwn(payload.changes, "owner_repo") && target?.owner_repo !== payload.changes.owner_repo;
+        if (repositoryCorrection && (!target || typeof payload.changes.owner_repo !== "string" || !payload.changes.owner_repo.trim())) {
+          throw new DeliveryChangeServiceError("delivery_change_repository_correction_invalid",
+            "Choose a registered repository for a story in this package.", { statusCode: 422 });
+        }
         return deliveryService.updateDeliveryWorkItem({
           ...mappedRevisionChanges(payload.changes),
           callerId,
           correlationId: command.command_id,
           workItemId: workItemId(payload.work_item_id),
           workNote: payload.work_note ?? note,
+          ...(repositoryCorrection ? { requireUnstartedRepositoryCorrection: true } : {}),
         });
+      }
       case "move_work_item":
         return deliveryService.moveDeliveryWorkItem({
           callerId,
@@ -607,7 +615,7 @@ export function createDeliveryChangeService({
       }
     } else {
       try {
-        effect = await dispatch(command, callerId);
+        effect = await dispatch(command, callerId, acceptedProjection.package);
       } catch (error) {
         status = "rejected";
         effect = { error: mapFailure(error).toResponse() };

@@ -49,7 +49,7 @@ const sourceEnv = applyHostSourceBinding();
 const agentSourceIdentity = createConfiguredAgentSourceIdentityAdapter({ env: sourceEnv });
 const sourceLocation = createConfiguredSourceLocationResolver({ workspaceRoot, env: sourceEnv });
 const projectSnapshotRoot = sourceEnv.OOS_PROJECT_RUNTIME_SNAPSHOT_ROOT ?? null;
-const projectDraftRoot = projectSnapshotRoot && sourceEnv.OOS_ART_WORK_STATE_ROOT ? sourceEnv.OOS_ART_WORK_STATE_ROOT : null;
+const projectDraftRoot = sourceEnv.OOS_ART_WORK_STATE_ROOT ?? null;
 const server = createDeliveryArtSourceExecutorServer({
   adapters: {
     bootstrapSource: createRepositoryOwnerBootstrapSourceAdapter({ workspaceRoot, env: sourceEnv, stateRoot: path.join(resultStoreRoot, "owner-bootstrap") }),

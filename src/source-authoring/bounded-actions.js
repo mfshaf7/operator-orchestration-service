@@ -49,13 +49,19 @@ export function createBoundedSourceActions({
     const session = await sessionFor(subjectRef);
     assertIdentity(session, callerId, operatorId);
     const record = await readRecord(session);
-    const attempt = record?.attempts?.at(-1);
     const prefix = action === "continue" ? "apply" : "recovery";
-    if (!attempt || attempt[`${prefix}_command_id`] !== command.command_id) return null;
+    const attemptIndex = record?.attempts.findIndex(entry => entry[`${prefix}_command_id`] === command.command_id) ?? -1;
+    if (attemptIndex === -1) return null;
+    const attempt = record.attempts[attemptIndex];
     if (attempt[`${prefix}_command_digest`] !== canonicalDigest(command)) {
       throw error("replay_conflict", "Source realization command_id is bound to a different immutable command.", { statusCode: 409 });
     }
-    return attempt.state === "source-created" ? project(record, configured, true) : null;
+    if (attempt.state !== "source-created") return null;
+    return project({
+      ...record,
+      attempts: record.attempts.slice(0, attemptIndex + 1),
+      revision: attempt.completed_at,
+    }, configured, true);
   }
 
   async function continueRealization({ callerId, operatorId, request: input, subjectRef }) {

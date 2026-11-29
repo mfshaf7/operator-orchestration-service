@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export const MAX_PATCH_FILE_BYTES = 256 * 1024;
+export const MAX_PATCH_FILE_BYTES = 4 * 1024 * 1024;
 export const MAX_PATCH_TEXT_BYTES = 16 * 1024;
 const digest = bytes => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 const validText = text => typeof text === "string" && text.isWellFormed() && !text.includes("\0");
@@ -47,17 +47,28 @@ export function applySourcePatch(bytes, operation) {
 
 export function readSourceTextRegion(bytes, startLine) {
   const source = decode(bytes);
-  const lines = source.match(/[^\n]*\n|[^\n]+$/g) ?? [""];
-  if (startLine > lines.length) throw patchError("patch_line_unavailable", "Choose a line within the source file.");
-  const offset = lines.slice(0, startLine - 1).reduce((sum, line) => sum + line.length, 0);
+  if (!source.length) {
+    if (startLine !== 1) throw patchError("patch_line_unavailable", "Choose a line within the source file.");
+    return { content: "", region: { start_line: 1, end_line: 1, total_lines: 1, offset_utf16: 0,
+      baseline_digest: digest(bytes), baseline_bytes: bytes.length } };
+  }
+  let offset = 0;
+  let totalLines = 0;
   let content = "";
+  let contentBytes = 0;
   let endLine = startLine - 1;
-  for (const line of lines.slice(startLine - 1, startLine + 39)) {
-    if (Buffer.byteLength(content) + Buffer.byteLength(line) > MAX_PATCH_TEXT_BYTES) break;
+  for (const { 0: line, index } of source.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+    totalLines += 1;
+    if (totalLines === startLine) offset = index;
+    if (totalLines < startLine || totalLines >= startLine + 40 || totalLines !== endLine + 1) continue;
+    const lineBytes = Buffer.byteLength(line);
+    if (contentBytes + lineBytes > MAX_PATCH_TEXT_BYTES) continue;
     content += line;
+    contentBytes += lineBytes;
     endLine += 1;
   }
+  if (startLine > totalLines) throw patchError("patch_line_unavailable", "Choose a line within the source file.");
   if (endLine < startLine) throw patchError("patch_limit", "The selected line is too large for the section editor.");
-  return { content, region: { start_line: startLine, end_line: endLine, total_lines: lines.length, offset_utf16: offset,
+  return { content, region: { start_line: startLine, end_line: endLine, total_lines: totalLines, offset_utf16: offset,
     baseline_digest: digest(bytes), baseline_bytes: bytes.length } };
 }

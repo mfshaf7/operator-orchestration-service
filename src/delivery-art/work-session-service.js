@@ -1,6 +1,8 @@
 import { canonicalDigest } from "./canonical-json.js";
 import { normalizeWorkItemId } from "./work-session.js";
 import { readClosedWorkReview } from "./review-packet-completion.js";
+import { deliveryEditorBase } from "../source-authoring/operator-drafts.js";
+import { MAX_PATCH_FILE_BYTES } from "../source-authoring/source-text-patch.js";
 
 const COMMAND_ACTIONS = new Set([
   "start",
@@ -486,8 +488,11 @@ export function createDeliveryArtWorkSessionService({
     }
     const workItemId = normalizeWorkItemId(target);
     const session = store.readByAlias(workItemId);
+    const baseCommit = session && source?.kind === "saved-draft"
+      ? deliveryEditorBase(session, store.readArtifact(session, "source-realization.json"))
+      : session?.landing_unit.base_commit;
     if (!session || session.state === "closed" || !session.covered_work_item_ids.includes(workItemId) ||
-        session.session_id !== source?.session_id || session.landing_unit.base_commit !== source.base_commit) {
+        session.session_id !== source?.session_id || baseCommit !== source.base_commit) {
       throw new DeliveryArtWorkSessionServiceError("project_source_session_changed",
         "The saved project does not match the current authorized source session.", { statusCode: 409 });
     }
@@ -785,11 +790,12 @@ export function createDeliveryArtWorkSessionService({
       operator_id: operatorId,
       session_id: session?.session_id ?? null,
       work_item_id: workItemId,
-    }, () => ["continue", "recover"].includes(action) ? authorizedSourceEffect({
+    }, () => ["continue", "recover"].includes(action) ? store.withLock(
+      `mutation:${session?.covered_work_item_ids?.[0] ?? workItemId}`, () => authorizedSourceEffect({
       callerId, operatorId, workItemId, session,
       command: { source_intent_ref: sourceIntentRef },
       operation: () => sourceRealization[action]({ callerId, operatorId, request, signal, workItemId }),
-    }) : sourceRealization[action]({
+    })) : sourceRealization[action]({
       callerId,
       operatorId,
       request,
@@ -803,7 +809,7 @@ export function createDeliveryArtWorkSessionService({
     if (!sourceRealization || !["files", "draft"].includes(kind) || !Array.isArray(requestedPaths) ||
         requestedPaths.length > 48 || new Set(requestedPaths).size !== requestedPaths.length ||
         requestedPaths.some(value => typeof value !== "string" || value.length > 240) ||
-        startLine !== undefined && (kind !== "files" || requestedPaths.length !== 1 || !Number.isSafeInteger(startLine) || startLine < 1 || startLine > 262144)) {
+        startLine !== undefined && (kind !== "files" || requestedPaths.length !== 1 || !Number.isSafeInteger(startLine) || startLine < 1 || startLine > MAX_PATCH_FILE_BYTES)) {
       throw new DeliveryArtWorkSessionServiceError("delivery_art_source_realization_request_invalid", "Use the current source draft or bounded source-file selectors.");
     }
     operatorId ??= callerId;
@@ -868,7 +874,8 @@ export function createDeliveryArtWorkSessionService({
           );
         }
 
-        return store.withLock(`mutation:${workItemId}`, async () => {
+        const activeScope = store.readByAlias(workItemId)?.covered_work_item_ids?.[0] ?? workItemId;
+        return store.withLock(`mutation:${activeScope}`, async () => {
           const session = store.readByAlias(workItemId);
           const replacement = resumeReplacement ? store.readReplacement(resumeReplacement) : null;
           const switched = replacement?.state === "activated" &&

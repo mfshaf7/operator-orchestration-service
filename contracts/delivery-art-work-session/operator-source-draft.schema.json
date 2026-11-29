@@ -115,7 +115,7 @@
             "additionalProperties": false,
             "required": ["offset_utf16", "before"],
             "properties": {
-              "offset_utf16": {"type": "integer", "minimum": 0, "maximum": 262144},
+              "offset_utf16": {"type": "integer", "minimum": 0, "maximum": 4194304},
               "before": {"type": "string", "maxLength": 16384}
             }
           },
