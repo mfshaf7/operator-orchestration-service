@@ -159,6 +159,11 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
       content: "revised line\n",
       expected_digest: section.region.baseline_digest,
       patch: { before: "baseline line one\n", offset_utf16: section.region.offset_utf16 },
+    }, {
+      action: "create",
+      path: "src/app/[itemId]/route.ts",
+      content: "export const dynamic = 'force-dynamic';\n",
+      expected_digest: null,
     }],
   };
 
@@ -190,7 +195,8 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
 
   assert.equal(receipt.outcome, "committed");
   assert.equal(receipt.change_set_digest, canonicalDigest(changeSet));
-  assert.deepEqual(receipt.changed_files, ["README.md", "large.txt"]);
+  assert.deepEqual(receipt.changed_files, ["README.md", "large.txt", "src/app/[itemId]/route.ts"]);
+  assert.equal(git(worktree, ["show", "HEAD:src/app/[itemId]/route.ts"]), "export const dynamic = 'force-dynamic';");
   assert.match(receipt.author, /^Agent Gary </);
   assert.equal(await readFile(path.join(worktree, "README.md"), "utf8"), "base\nrealized\n");
   assert.equal(await readFile(path.join(worktree, "large.txt"), "utf8"),
