@@ -805,6 +805,7 @@ export function createDeliveryArtWorkSessionController({
     "listRecoveredSessions",
     "readArtifact",
     "readByAlias",
+    "initializeSession",
     "readRecoveryReceiptBySessionId",
     "readRecoveredSessionBySessionId",
     "readDecision",
@@ -2340,14 +2341,12 @@ export function createDeliveryArtWorkSessionController({
           generation += 1;
           session.session_id = `${baseSessionId}:r${generation}`;
         }
-        if (architecture) {
-          store.writeArtifact(session, session.architecture.artifact_file, architecture);
-        }
-        store.writeArtifact(session, session.artifacts.evidence_file, evidenceTemplate(session));
-
         const evaluated = await authorWorkStart(session, architecture);
-        store.writeArtifact(session, session.artifacts.work_start_file, evaluated);
-        store.writeSession(session);
+        store.initializeSession(session, [
+          ...(architecture ? [[session.architecture.artifact_file, architecture]] : []),
+          [session.artifacts.evidence_file, evidenceTemplate(session)],
+          [session.artifacts.work_start_file, evaluated],
+        ]);
         return statusForSession(session, workItemId, first);
       };
       return store.withLock(

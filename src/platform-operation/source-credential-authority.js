@@ -279,8 +279,34 @@ export function createSourceCredentialAuthority({ clock = () => new Date(), prov
       return structuredClone({ ...current, session_id: sessionId, current_rotation_seconds: resolved.proof?.rotate_before_expiry_seconds });
     });
   }
+  async function inspectStartAccess({ callerId, operatorId, intentId }) {
+    const record = retained(intentId, callerId, operatorId);
+    let startAccess = "scope-changed";
+    if (record.request.subject.kind !== "delivery" || record.session_id !== null) {
+      fail("platform_source_subject_mismatch", "Select an approved access grant for a new Delivery Work Session.");
+    }
+    const active = value => value.approval && !value.revocation_requested &&
+      Date.parse(value.source_intent.expires_at) > clock().getTime();
+    if (active(record)) {
+      try {
+        const resolved = await resolver("delivery").verify({ callerId, operatorId, record, action: "source-effect" });
+        assertResolvedBinding(record, resolved);
+        const current = retained(intentId, callerId, operatorId);
+        if (active(current) && resolved.session_id === null && current.session_id === null &&
+            current.source_intent_digest === record.source_intent_digest) {
+          startAccess = sourceCredentialUsable(current, clock(), resolved.proof?.rotate_before_expiry_seconds)
+            ? "active" : "renewal-required";
+        }
+      } catch (error) {
+        if (!["platform_source_start_changed", "platform_source_session_mismatch"].includes(error.code)) throw error;
+      }
+    }
+    const current = retained(intentId, callerId, operatorId);
+    return { ...publicPreparation(current, clock()), start_access: startAccess };
+  }
+
   return {
-    prepare, assertAuthorized, observe, withSourceLease, leaseContext,
+    prepare, assertAuthorized, observe, withSourceLease, leaseContext, inspectStartAccess,
     assertApprovedSuccessor({ callerId, operatorId, intentId, previousIntentId, sessionId }) {
       const previous = retained(previousIntentId, callerId, operatorId);
       const current = retained(intentId, callerId, operatorId);

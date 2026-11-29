@@ -242,6 +242,7 @@ function createHarness(
     retirementActive = false,
     retirementPreparationFailures = 0,
     retirementFailures = 0,
+    beforeWorkStartEvaluation = null,
   } = {},
 ) {
   const store = createStore(root);
@@ -347,6 +348,7 @@ function createHarness(
       };
     },
     async evaluateWorkStart({ artifact }) {
+      await beforeWorkStartEvaluation?.();
       return {
         ...artifact,
         custody: { state: "durable" },
@@ -3528,8 +3530,12 @@ test("distinct valid Landing Unit ids retain distinct persisted session identiti
 
 test("concurrent starts through different aliases execute one Landing Unit", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "oos-work-duplicate-"));
+  let signalEvaluation, releaseEvaluation;
+  const entered = new Promise(resolve => { signalEvaluation = resolve; });
+  const held = new Promise(resolve => { releaseEvaluation = resolve; });
   const harness = createHarness(root, {
     covered: ["work-item-963", "work-item-965"],
+    async beforeWorkStartEvaluation() { signalEvaluation(); await held; },
   });
   await harness.controller.start("963");
   await harness.controller.start("965");
@@ -3543,13 +3549,16 @@ test("concurrent starts through different aliases execute one Landing Unit", asy
     secondPath,
     `${JSON.stringify(acceptedDecision(["work-item-965", "work-item-963"]), null, 2)}\n`,
   );
-  const results = await Promise.allSettled([
-    harness.controller.start("963", { decisionPath: firstPath }),
-    harness.controller.start("965", { decisionPath: secondPath }),
-  ]);
-  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
-  const rejected = results.find((result) => result.status === "rejected");
-  assert.equal(rejected.reason.code, "delivery_art_work_session_locked");
+  const first = harness.controller.start("963", { decisionPath: firstPath });
+  try {
+    await Promise.race([entered, first]);
+    await assert.rejects(harness.controller.start("965", { decisionPath: secondPath }), {
+      code: "delivery_art_work_session_locked",
+    });
+  } finally {
+    releaseEvaluation();
+    await first;
+  }
   assert.equal(
     harness.store.readByAlias("work-item-963").session_id,
     harness.store.readByAlias("work-item-965").session_id,
