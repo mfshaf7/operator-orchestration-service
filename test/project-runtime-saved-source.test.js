@@ -153,6 +153,113 @@ test("project settings use the authorized source context, keep inspection read-o
   assert.equal(controlCount, 1);
 });
 
+test("runtime management checks project access, selected logs, and readback of a lost Reset reply", async t => {
+  const f = fixture(t);
+  const callerId = "governance-operations-console";
+  const operatorId = "operator:local";
+  const callerSecret = "project-runtime-management-test-secret";
+  const workItemId = "work-item-42";
+  const binding = { scope: f.command.scope, project_ref: "project:instance",
+    subject: { kind: "delivery", ref: workItemId } };
+  const other = { ...binding, project_ref: "project:other",
+    scope: { ...binding.scope, project_custody_ref: "project:other", repository_id: 43 },
+    subject: { kind: "delivery", ref: "work-item-43" } };
+  const scope = binding.scope;
+  const scopeDigest = canonicalDigest({ installation_id: scope.installation_id,
+    project_custody_ref: scope.project_custody_ref, app_root: scope.app_root, environment_ref: scope.environment_ref });
+  const oldOperation = { operation_id: "project-operation:" + "a".repeat(64), command_id: "run:recorded",
+    scope_digest: scopeDigest, state: "stopped", manifest_digest: hash("manifest"), configuration_revision: "setup:local",
+    revision: 2, observed_at: "2026-11-29T00:00:00Z" };
+  const confirmation = hash("confirmed-volume");
+  let reset;
+  let published = false;
+  let submissions = 0;
+  let logs = null;
+  const provider = {
+    async listProjectRuntimeInstances({ installation_id, after, limit }) {
+      assert.equal(installation_id, scope.installation_id);
+      assert.equal(limit, 1);
+      const row = { ...(after === null ? other : binding), instance_ref: "instance:recorded", operation: oldOperation };
+      return { instances: [row], next_after: after === null ? "a".repeat(64) : null };
+    },
+    async readProjectRuntimeInstance({ include_reset_confirmation, ...input }) {
+      assert.deepEqual(input, binding);
+      return { project_ref: binding.project_ref, subject: binding.subject, instance: { revision: 2,
+        last_qualified: null, operation: oldOperation,
+        ...(include_reset_confirmation && { reset_data_revision: confirmation }) } };
+    },
+    async readProjectRuntimeLogs(input) {
+      assert.deepEqual(input, { ...binding, command_id: oldOperation.command_id, operation_id: oldOperation.operation_id,
+        stream: "api", lines: 2, byte_limit: 32 });
+      return { project_ref: binding.project_ref, command_id: input.command_id, operation_id: input.operation_id,
+        stream: input.stream, logs };
+    },
+    async controlProjectRuntime(input) {
+      assert.deepEqual(input.scope, scope);
+      if (input.confirmed_data_revision !== confirmation) {
+        throw new HttpError(409, "platform_operation_provider_conflict", "The selection changed.");
+      }
+      submissions += 1;
+      reset = { ...oldOperation, operation_id: input.operation_id, command_id: input.command_id,
+        state: "preparing", revision: 3 };
+      throw new HttpError(503, "platform_operation_provider_unavailable", "Reply lost.");
+    },
+    async readProjectRuntime(input) {
+      assert.deepEqual(input, { scope, command_id: reset.command_id, operation_id: reset.operation_id });
+      return published ? { ...reset, state: "stale", data_reset: true, owner_receipt_ref: "owner:reset" } : reset;
+    },
+  };
+  const runtime = createProjectRuntime({ root: f.root, rawBindings: JSON.stringify([binding, other]),
+    operatorBindings: { [callerId]: operatorId }, provider, delivery: { async read(input) {
+      return input.workItemId === workItemId ? { state: "source-work", session_id: "session:local",
+        covered_work_item_ids: [workItemId] } : null;
+    } } });
+  const app = createApp({ config: loadConfig({ CALLER_ALLOWED_IDS: callerId,
+    CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [callerId]: callerSecret }),
+    OOS_DELIVERY_WORK_SESSION_CALLER_OPERATOR_BINDINGS_JSON: JSON.stringify({ [callerId]: operatorId }) }),
+    platformOperationService: { projectRuntime: runtime } });
+  async function request(suffix, body, operator = operatorId) {
+    const input = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+    Object.assign(input, { url: `/v1/delivery-work-items/${workItemId}/work-session/project-runtime${suffix}`,
+      method: body ? "POST" : "GET", headers: { "x-oos-caller-id": callerId, "x-oos-caller-secret": callerSecret,
+        "x-oos-operator-id": operator, "content-type": "application/json" } });
+    const result = {};
+    await app(input, { writeHead(status, headers) { Object.assign(result, { status, headers }); },
+      end(value) { result.body = JSON.parse(value); } });
+    return result;
+  }
+  const page = await request("/instances?limit=1");
+  assert.deepEqual(page.body, { instances: [], next_after: "a".repeat(64) });
+  assert.equal((await request("/instances?limit=1&after=" + page.body.next_after)).body.instances[0].project_ref, binding.project_ref);
+  assert.equal((await request("/instances?limit=0")).status, 400);
+  assert.equal((await request("/instances", undefined, "operator:foreign")).status, 403);
+  const logPath = `/instance/commands/${oldOperation.command_id}/logs?operation_id=${oldOperation.operation_id}&stream=api&lines=2&byte_limit=32`;
+  assert.equal((await request(logPath)).body.logs, null);
+  logs = { text: "first\nsecond", truncated: true };
+  const selected = await request(logPath);
+  assert.deepEqual(selected.body.logs, logs);
+  assert.equal(selected.headers["Cache-Control"], "no-store");
+  assert.equal((await request(logPath, undefined, "operator:foreign")).status, 403);
+  assert.equal((await request(logPath.replace("lines=2", "lines=301"))).status, 400);
+  logs = { text: "x".repeat(33), truncated: false };
+  assert.equal((await request(logPath)).status, 502);
+  assert.equal((await request("/instance")).body.instance.reset_data_revision, undefined);
+  assert.equal((await request("/instance?include_reset_confirmation=true")).body.instance.reset_data_revision, confirmation);
+  const input = { command_id: "reset:original", expected_revision: 2, action: "reset" };
+  assert.equal((await request("/instance/control", input)).status, 400);
+  assert.equal((await request("/instance/control", { ...input, confirmed_data_revision: hash("old-volume") })).status, 409);
+  assert.equal((await request("/instance/control", { ...input, confirmed_data_revision: confirmation })).status, 503);
+  const pending = await request("/instance/commands/reset:original");
+  assert.equal(pending.body.state, "preparing");
+  assert.equal(pending.body.data_reset, undefined);
+  published = true;
+  const settled = await request("/instance/commands/reset:original");
+  assert.equal(settled.body.operation_id, pending.body.operation_id);
+  assert.equal(settled.body.data_reset, true);
+  assert.equal(settled.body.owner_receipt_ref, "owner:reset");
+  assert.equal(submissions, 1);
+});
+
 const hash = value => `sha256:${createHash("sha256").update(value).digest("hex")}`;
 
 function fixture(t) {

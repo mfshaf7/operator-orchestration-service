@@ -218,6 +218,33 @@ setup and snapshot consumer, isolated cross-owner rehearsal, and final
 activation review are complete. Use the existing source editor and preview
 path for current operator work.
 
+## Inspect runtime instances and confirm changes
+
+Open the exact authorized Prototype request or Delivery Work Session. The
+instance register reads one page from Platform for that installation and
+shows only projects whose source sessions the operator can access. Continue
+with the returned page cursor. Open an instance or inspect one recorded
+operation. A historical Work Session is read-only.
+
+Request logs for the selected command, operation and stream. Once the
+original log source is gone, the result is unavailable. Logs are private
+operator output served without caching or a source projection.
+
+For Reset, stop the instance and request its current confirmation revision.
+Review the selected volume before sending the confirmed data revision with
+the current instance revision and original command ID. Platform checks the
+retained volume identity. An acknowledgement means the command was accepted.
+Use the original command read to determine the outcome after an interruption.
+If an interrupted Reset still needs continuation, submit the same reviewed
+command with its original confirmation. A newly reviewed Reset needs a new
+command and a fresh selection. Source, settings and the original operation
+history remain available. The next Resume uses the retained build and fresh
+data storage. An idle Stop comes from Platform's configured activity policy.
+
+Use the existing admitted Dev Integration rehearsal with disposable data
+before commissioning the Console controls. The live activation decision
+covers the exact reviewed Platform, Broker and Console composition.
+
 ## Accept and deliver
 
 Review the exact saved diff and digest, then use the existing separate

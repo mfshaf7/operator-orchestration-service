@@ -5,6 +5,8 @@ const label = { type: "string", minLength: 1, maxLength: 512 };
 const id = { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" };
 const count = { type: "integer", minimum: 0 };
 const positive = { type: "integer", minimum: 1 };
+const operationId = { type: "string", pattern: "^project-operation:[a-f0-9]{64}$" };
+const cursor = { type: "string", pattern: "^[a-f0-9]{64}$" };
 const port = { type: "integer", minimum: 1024, maximum: 65535 };
 const commit = { type: "string", pattern: "^[a-f0-9]{40}$" };
 const digest = { type: "string", pattern: "^sha256:[a-f0-9]{64}$" };
@@ -26,9 +28,10 @@ const configurationProperties = { ...context, scope: closed({ installation_id: i
   options: closed({ variable_names: settings.development_variables, run_ports: { type: "array", maxItems: 32, items: port },
     embedding_origins: { type: "array", maxItems: 32, items: origin }, resources, max_data_mib: count }) };
 const operation = closed({
-  operation_id: id, command_id: id, scope_digest: digest, manifest_digest: digest, configuration_revision: id,
+  operation_id: operationId, command_id: id, scope_digest: digest, manifest_digest: digest, configuration_revision: id,
   state: { enum: ["preparing", "building", "starting", "ready", "failed", "stopped", "stale", "unknown"] },
   observed_at: generation, revision: positive, instance_ref: label, owner_receipt_ref: label, log_ref: label, endpoint_ref: label,
+  reason: { const: "idle" }, data_reset: { const: true },
 }, ["operation_id", "command_id", "scope_digest", "manifest_digest", "configuration_revision", "state", "observed_at", "revision"]);
 const qualified = closed({ source: closed({ kind: { const: "saved-draft" }, session_id: id, base_commit: commit,
   revision: label, change_set_digest: digest }), source_manifest_digest: digest, configuration_revision: id, artifact_digest: digest, instance_ref: label });
@@ -41,9 +44,22 @@ export const projectRuntimeManagementSchemas = {
     changes: closed({ ...settings, development_variables: { type: "object", maxProperties: 32,
       additionalProperties: nullable({ type: "string", maxLength: 512 }) } }, []) }),
   ProjectRuntimeInstanceRead: closed({ ...context, instance: nullable(closed({ revision: positive, last_qualified: nullable(qualified),
-    operation: reference("ProjectRuntimeInstanceOperation") })) }),
+    operation: reference("ProjectRuntimeInstanceOperation"), reset_data_revision: nullable(digest),
+  }, ["revision", "last_qualified", "operation"])) }),
   ProjectRuntimeInstanceOperation: operation,
-  ProjectRuntimeInstanceCommand: closed({ command_id: id, action: { enum: ["stop", "resume"] }, expected_revision: positive }),
+  ProjectRuntimeInstanceCommand: { oneOf: [
+    closed({ command_id: id, action: { enum: ["stop", "resume"] }, expected_revision: positive }),
+    closed({ command_id: id, action: { const: "reset" }, expected_revision: positive, confirmed_data_revision: digest }),
+  ] },
+  ProjectRuntimeInstancePage: closed({
+    instances: { type: "array", maxItems: 50, items: closed({ ...context, instance_ref: label,
+      operation: reference("ProjectRuntimeInstanceOperation") }) },
+    next_after: nullable(cursor),
+  }),
+  ProjectRuntimeInstanceLogs: closed({ project_ref: id, command_id: id, operation_id: operationId,
+    stream: { enum: ["primary", "api"] }, logs: nullable(closed({
+      text: { type: "string", maxLength: 65_536 }, truncated: { type: "boolean" },
+    })) }),
 };
 
 const hash = "a".repeat(40);
@@ -67,6 +83,8 @@ export function projectRuntimeManagementPaths() {
   })) errors[status] = { description: message, content: { "application/json": { schema: reference("ErrorResponse"),
     example: { error: "project_runtime_request_rejected", message, details: null } } } };
 
+  const commandParameter = { name: "command_id", in: "path", required: true, schema: id };
+  const selectedOperation = { name: "operation_id", in: "query", schema: operationId };
   for (const kind of ["delivery", "prototype"]) {
     const delivery = kind === "delivery";
     const parameter = delivery ? "work_item_id" : "request_id";
@@ -102,8 +120,27 @@ export function projectRuntimeManagementPaths() {
     paths[`${path}/settings/inspection`] = { get: operation("InspectSettings", "Inspect compatible recipes against the admitted Git tree.",
       "ProjectRuntimeSettingsInspection", { ...read, compatible_recipes: ["static", "no-runtime"], recommended_recipe: "static" }) };
     paths[`${path}/instance`] = { get: operation("Instance", "Read the original Platform operation for the current admitted project instance.",
-      "ProjectRuntimeInstanceRead", { ...sample, instance: null }) };
-    paths[`${path}/instance/control`] = { post: operation("ControlInstance", "Request Stop or Resume for the current project revision.",
+      "ProjectRuntimeInstanceRead", { ...sample, instance: null }, null, null, 200,
+      [{ name: "include_reset_confirmation", in: "query", schema: { type: "boolean", default: false } }]) };
+    paths[`${path}/instances`] = { get: operation("Instances", "Page retained instances available to the operator in the selected installation.",
+      "ProjectRuntimeInstancePage", { instances: [], next_after: null }, null, null, 200, [
+        { name: "after", in: "query", schema: cursor },
+        { name: "limit", in: "query", schema: { ...positive, maximum: 50, default: 20 } },
+      ]) };
+    paths[`${path}/instance/commands/{command_id}`] = { get: operation("InstanceOperation",
+      "Read the original Platform operation for the selected project. Supply the recorded operation ID for a Run.",
+      "ProjectRuntimeInstanceOperation", sampleOperation, null, null, 200, [commandParameter, selectedOperation]) };
+    paths[`${path}/instance/commands/{command_id}/logs`] = { get: operation("InstanceLogs",
+      "Read bounded logs from the selected operation and stream. A removed log source returns null.",
+      "ProjectRuntimeInstanceLogs", { project_ref: sample.project_ref, command_id: sampleOperation.command_id,
+        operation_id: sampleOperation.operation_id, stream: "primary", logs: null }, null, null, 200, [
+        commandParameter, { ...selectedOperation, required: true },
+        { name: "stream", in: "query", schema: { enum: ["primary", "api"], default: "primary" } },
+        { name: "lines", in: "query", schema: { ...positive, maximum: 300, default: 100 } },
+        { name: "byte_limit", in: "query", schema: { ...positive, maximum: 65_536, default: 16_384 } },
+      ]) };
+    paths[`${path}/instance/control`] = { post: operation("ControlInstance",
+      "Request Stop, Resume or a confirmed Reset for the current project revision. Read the original result after an interruption.",
       "ProjectRuntimeInstanceOperation", sampleOperation, "ProjectRuntimeInstanceCommand", sampleControl, 202) };
   }
   return paths;
