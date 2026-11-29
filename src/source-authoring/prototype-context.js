@@ -2,6 +2,7 @@ import { canonicalDigest, canonicalStringify } from "../delivery-art/canonical-j
 import { assertSourceCredentialSubject, assertSourceCredentialTimestamp } from "../platform-operation/source-credentials.js";
 import { assertLifecycleContextResult, lifecycleContextDigest, textDigest } from "./context-contract.js";
 import { prototypeAuthoringError } from "./prototype-contracts.js";
+import { isEditorSourcePath } from "./source-path.js";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 const REVISION = /^[0-9a-f]{40}$/;
@@ -10,8 +11,7 @@ const CHUNK_BYTES = 120_000;
 // The scope comes from the retained, canonical owner inspection, never from a
 // model or browser-selected path. Apply uses this same predicate as capture.
 export function prototypeSourcePathAllowed(value, scope) {
-  if (typeof value !== "string" || value.length > 240 || !/^[A-Za-z0-9._/-]+$/.test(value) ||
-      value.split("/").some(part => !part || part === "." || part === ".." || part === ".git")) return false;
+  if (!isEditorSourcePath(value)) return false;
   if (value === scope?.design_profile) return true;
   if (!scope?.source_root || !value.startsWith(`${scope.source_root}/`)) return false;
   const parts = value.slice(scope.source_root.length + 1).split("/");

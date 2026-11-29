@@ -1,14 +1,14 @@
 import { selectionEvidence } from "../model-operations/selection-evidence.js";
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
 import { advisorWorkInstruction } from "../advisor-work-instructions.js";
+import { isEditorSourcePath } from "./source-path.js";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 const SHA = /^sha256:[a-f0-9]{64}$/;
-const PATH = /^(?!\/)[A-Za-z0-9._/-]{1,240}$/;
 const forbidden = part => /^(?:\.git|\.github|\.gitlab|\.codex|\.claude|node_modules|\.venv|\.env(?:\..*)?|agents\.md|claude\.md|credentials(?:\.json)?|id_rsa|id_ed25519|\.npmrc|\.netrc|\.pypirc)$/i.test(part) || /\.(?:pem|p12|pfx|key)$/i.test(part);
 const text = (value, max, empty = false) => typeof value === "string" && value.isWellFormed() && !value.includes("\0") && (empty || value.trim()) && Buffer.byteLength(value) <= max;
 const exact = (value, keys) => value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).sort().join() === [...keys].sort().join();
-export const assistantPathAllowed = path => typeof path === "string" && PATH.test(path) && !path.split("/").some(part => !part || part === "." || part === ".." || forbidden(part));
+export const assistantPathAllowed = path => isEditorSourcePath(path) && !path.split("/").some(forbidden);
 export function assertEditorAssistantRequest(value, fail) {
   if (!exact(value, ["schema_version", "request_id", "snapshot_id", "expected_revision", "expected_change_set_digest", "mode", "prompt", "conversation", "files", ...(Object.hasOwn(value ?? {}, "read_only_paths") ? ["read_only_paths"] : [])]) || value.schema_version !== 1 || !ID.test(value.request_id) || !ID.test(value.snapshot_id) ||
       !text(value.expected_revision, 64) || !Number.isFinite(Date.parse(value.expected_revision)) || value.expected_change_set_digest !== null && !SHA.test(value.expected_change_set_digest) ||

@@ -74,6 +74,8 @@ unavailable first-use read.
    The file list omits names outside the editor's path policy, including
    credential-sensitive filenames. An explicit request for one of those
    files is rejected. Other eligible files remain available to open.
+   Literal route folders such as `[itemId]`, `[...segments]`, and
+   `[[...segments]]` use their repository path in selected reads and drafts.
    The Prototype adapter filters both names and bytes to its canonical app/design
    scope. Ignored, unsafe, absent, linked, binary or malformed UTF-8 files cannot
    be adopted as readable baseline text. A truncated tree is explicitly marked;
