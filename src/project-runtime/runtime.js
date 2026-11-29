@@ -140,5 +140,5 @@ export function createProjectRuntime({ root, rawBindings, prototype, delivery, p
     return commands[advance ? "advance" : "read"]({ ...input, selection });
   }
 
-  return { overview, run, reconcile, ...createProjectRuntimeManagement({ provider, selectAccess }) };
+  return { overview, run, reconcile, ...createProjectRuntimeManagement({ provider, selectAccess, bindings }) };
 }

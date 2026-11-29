@@ -112,6 +112,10 @@ export function createPlatformOperationProviderClient({
       { body, method: "POST", projectSettings: true }),
     readProjectRuntimeInstance: body => request("/v1/console-operations/project-runtime/instance/read",
       { body, method: "POST" }),
+    listProjectRuntimeInstances: body => request("/v1/console-operations/project-runtime/instances/read",
+      { body, method: "POST" }),
+    readProjectRuntimeLogs: body => request("/v1/console-operations/project-runtime/operation/logs",
+      { body, method: "POST" }),
     submitProjectRuntime: binding => request("/v1/console-operations/project-runtime/run", { body: binding, method: "POST" }),
     readProjectRuntime: ({ scope, command_id, operation_id }) => request("/v1/console-operations/project-runtime/read", {
       body: { scope, command_id, operation_id }, method: "POST",

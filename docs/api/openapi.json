@@ -40257,6 +40257,14 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
             }
+          },
+          {
+            "name": "include_reset_confirmation",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -40361,8 +40369,8 @@
     "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/instance/control": {
       "post": {
         "operationId": "deliveryProjectRuntimeControlInstance",
-        "summary": "Request Stop or Resume for the current project revision.",
-        "description": "Request Stop or Resume for the current project revision.",
+        "summary": "Request Stop, Resume or a confirmed Reset for the current project revision. Read the original result after an interruption.",
+        "description": "Request Stop, Resume or a confirmed Reset for the current project revision. Read the original result after an interruption.",
         "tags": [
           "Delivery ART"
         ],
@@ -40414,7 +40422,7 @@
         },
         "responses": {
           "202": {
-            "description": "Request Stop or Resume for the current project revision.",
+            "description": "Request Stop, Resume or a confirmed Reset for the current project revision. Read the original result after an interruption.",
             "content": {
               "application/json": {
                 "schema": {
@@ -41154,6 +41162,14 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
             }
+          },
+          {
+            "name": "include_reset_confirmation",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -41258,8 +41274,8 @@
     "/v1/prototype-source-requests/{request_id}/project-runtime/instance/control": {
       "post": {
         "operationId": "prototypeProjectRuntimeControlInstance",
-        "summary": "Request Stop or Resume for the current project revision.",
-        "description": "Request Stop or Resume for the current project revision.",
+        "summary": "Request Stop, Resume or a confirmed Reset for the current project revision. Read the original result after an interruption.",
+        "description": "Request Stop, Resume or a confirmed Reset for the current project revision. Read the original result after an interruption.",
         "tags": [
           "Prototype Source Authoring"
         ],
@@ -41311,7 +41327,7 @@
         },
         "responses": {
           "202": {
-            "description": "Request Stop or Resume for the current project revision.",
+            "description": "Request Stop, Resume or a confirmed Reset for the current project revision. Read the original result after an interruption.",
             "content": {
               "application/json": {
                 "schema": {
@@ -41326,6 +41342,978 @@
                   "state": "preparing",
                   "observed_at": "2026-11-29T00:00:00Z",
                   "revision": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/instances": {
+      "get": {
+        "operationId": "deliveryProjectRuntimeInstances",
+        "summary": "Page retained instances available to the operator in the selected installation.",
+        "description": "Page retained instances available to the operator in the selected installation.",
+        "tags": [
+          "Delivery ART"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page retained instances available to the operator in the selected installation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstancePage"
+                },
+                "example": {
+                  "instances": [],
+                  "next_after": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/instance/commands/{command_id}": {
+      "get": {
+        "operationId": "deliveryProjectRuntimeInstanceOperation",
+        "summary": "Read the original Platform operation for the selected project. Supply the recorded operation ID for a Run.",
+        "description": "Read the original Platform operation for the selected project. Supply the recorded operation ID for a Run.",
+        "tags": [
+          "Delivery ART"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "command_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^project-operation:[a-f0-9]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the original Platform operation for the selected project. Supply the recorded operation ID for a Run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceOperation"
+                },
+                "example": {
+                  "operation_id": "project-operation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "command_id": "project-command:sample",
+                  "scope_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configuration_revision": "project-setup:sample:1",
+                  "state": "preparing",
+                  "observed_at": "2026-11-29T00:00:00Z",
+                  "revision": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/delivery-work-items/{work_item_id}/work-session/project-runtime/instance/commands/{command_id}/logs": {
+      "get": {
+        "operationId": "deliveryProjectRuntimeInstanceLogs",
+        "summary": "Read bounded logs from the selected operation and stream. A removed log source returns null.",
+        "description": "Read bounded logs from the selected operation and stream. A removed log source returns null.",
+        "tags": [
+          "Delivery ART"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "work_item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "command_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^project-operation:[a-f0-9]{64}$"
+            },
+            "required": true
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "primary",
+                "api"
+              ],
+              "default": "primary"
+            }
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 100
+            }
+          },
+          {
+            "name": "byte_limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536,
+              "default": 16384
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read bounded logs from the selected operation and stream. A removed log source returns null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceLogs"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "command_id": "project-command:sample",
+                  "operation_id": "project-operation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "stream": "primary",
+                  "logs": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prototype-source-requests/{request_id}/project-runtime/instances": {
+      "get": {
+        "operationId": "prototypeProjectRuntimeInstances",
+        "summary": "Page retained instances available to the operator in the selected installation.",
+        "description": "Page retained instances available to the operator in the selected installation.",
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page retained instances available to the operator in the selected installation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstancePage"
+                },
+                "example": {
+                  "instances": [],
+                  "next_after": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prototype-source-requests/{request_id}/project-runtime/instance/commands/{command_id}": {
+      "get": {
+        "operationId": "prototypeProjectRuntimeInstanceOperation",
+        "summary": "Read the original Platform operation for the selected project. Supply the recorded operation ID for a Run.",
+        "description": "Read the original Platform operation for the selected project. Supply the recorded operation ID for a Run.",
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "command_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^project-operation:[a-f0-9]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the original Platform operation for the selected project. Supply the recorded operation ID for a Run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceOperation"
+                },
+                "example": {
+                  "operation_id": "project-operation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "command_id": "project-command:sample",
+                  "scope_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "configuration_revision": "project-setup:sample:1",
+                  "state": "preparing",
+                  "observed_at": "2026-11-29T00:00:00Z",
+                  "revision": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings or instance command is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The settings or instance command is invalid.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current caller or operator cannot access this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The current caller or operator cannot access this project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project's binding, source revision or settings must be refreshed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The project's binding, source revision or settings must be refreshed.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Platform did not confirm the selected project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "Platform did not confirm the selected project.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The admitted owner connection is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "project_runtime_request_rejected",
+                  "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prototype-source-requests/{request_id}/project-runtime/instance/commands/{command_id}/logs": {
+      "get": {
+        "operationId": "prototypeProjectRuntimeInstanceLogs",
+        "summary": "Read bounded logs from the selected operation and stream. A removed log source returns null.",
+        "description": "Read bounded logs from the selected operation and stream. A removed log source returns null.",
+        "tags": [
+          "Prototype Source Authoring"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "prototype-source-authoring",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "command_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^project-operation:[a-f0-9]{64}$"
+            },
+            "required": true
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "primary",
+                "api"
+              ],
+              "default": "primary"
+            }
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 100
+            }
+          },
+          {
+            "name": "byte_limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536,
+              "default": 16384
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read bounded logs from the selected operation and stream. A removed log source returns null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceLogs"
+                },
+                "example": {
+                  "project_ref": "project:sample",
+                  "command_id": "project-command:sample",
+                  "operation_id": "project-operation:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "stream": "primary",
+                  "logs": null
                 }
               }
             }
@@ -106185,6 +107173,17 @@
                   },
                   "operation": {
                     "$ref": "#/components/schemas/ProjectRuntimeInstanceOperation"
+                  },
+                  "reset_data_revision": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^sha256:[a-f0-9]{64}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -106214,7 +107213,7 @@
         "properties": {
           "operation_id": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+            "pattern": "^project-operation:[a-f0-9]{64}$"
           },
           "command_id": {
             "type": "string",
@@ -106271,6 +107270,12 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 512
+          },
+          "reason": {
+            "const": "idle"
+          },
+          "data_reset": {
+            "const": true
           }
         },
         "required": [
@@ -106286,27 +107291,198 @@
         "additionalProperties": false
       },
       "ProjectRuntimeInstanceCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "command_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              "action": {
+                "enum": [
+                  "stop",
+                  "resume"
+                ]
+              },
+              "expected_revision": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "command_id",
+              "action",
+              "expected_revision"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "command_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+              },
+              "action": {
+                "const": "reset"
+              },
+              "expected_revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "confirmed_data_revision": {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "command_id",
+              "action",
+              "expected_revision",
+              "confirmed_data_revision"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ProjectRuntimeInstancePage": {
         "type": "object",
         "properties": {
+          "instances": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "properties": {
+                "project_ref": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                },
+                "subject": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "prototype",
+                        "delivery"
+                      ]
+                    },
+                    "ref": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "ref"
+                  ],
+                  "additionalProperties": false
+                },
+                "source_session_id": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "read_only": {
+                  "type": "boolean"
+                },
+                "instance_ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "operation": {
+                  "$ref": "#/components/schemas/ProjectRuntimeInstanceOperation"
+                }
+              },
+              "required": [
+                "project_ref",
+                "subject",
+                "source_session_id",
+                "read_only",
+                "instance_ref",
+                "operation"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "next_after": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "instances",
+          "next_after"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRuntimeInstanceLogs": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+          },
           "command_id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
           },
-          "action": {
+          "operation_id": {
+            "type": "string",
+            "pattern": "^project-operation:[a-f0-9]{64}$"
+          },
+          "stream": {
             "enum": [
-              "stop",
-              "resume"
+              "primary",
+              "api"
             ]
           },
-          "expected_revision": {
-            "type": "integer",
-            "minimum": 1
+          "logs": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "maxLength": 65536
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text",
+                  "truncated"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
+          "project_ref",
           "command_id",
-          "action",
-          "expected_revision"
+          "operation_id",
+          "stream",
+          "logs"
         ],
         "additionalProperties": false
       }
