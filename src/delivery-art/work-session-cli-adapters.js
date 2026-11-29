@@ -23,7 +23,7 @@ import { instanceSourceLocation, sourceWorktreeRelativePath } from "../instance-
 import { createHostSourceGitReader } from "../instance-records/host-source-git.js";
 import { captureSavedProjectSource } from "../project-runtime/saved-source.js";
 import { HttpError } from "../errors.js";
-import { readAcknowledgedProjectDraft } from "../source-authoring/operator-drafts.js";
+import { deliveryEditorBase, readAcknowledgedProjectDraft } from "../source-authoring/operator-drafts.js";
 import { applySourcePatch, MAX_PATCH_FILE_BYTES, readSourceTextRegion } from "../source-authoring/source-text-patch.js";
 import { DELIVERY_SOURCE_REALIZATION_RECORD } from "./source-realization.js";
 import {
@@ -800,13 +800,15 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     if (!current || canonicalDigest(current) !== canonicalDigest(session)) {
       throw new HttpError(409, "project_source_session_changed", "The source owner no longer reports this exact session.");
     }
+    const artifact = projectWorkSessionStore.readArtifact(current, DELIVERY_SOURCE_REALIZATION_RECORD);
+    const baseCommit = selection.source.kind === "saved-draft" ? deliveryEditorBase(current, artifact) : session.landing_unit.base_commit;
     const saved = selection.source.kind === "saved-draft" ? readAcknowledgedProjectDraft({
       session: current, source: selection.source,
-      record: projectWorkSessionStore.readArtifact(current, DELIVERY_SOURCE_REALIZATION_RECORD),
+      record: artifact, baseCommit,
       readArtifact: (bound, ref) => projectWorkSessionStore.readArtifact(bound, ref),
       error: (code, message, options) => new HttpError(options.statusCode, `project_source_${code}`, message),
     }) : null;
-    if (selection?.source?.base_commit !== session.landing_unit.base_commit ||
+    if (selection?.source?.base_commit !== baseCommit ||
         selection.source.session_id !== session.session_id) {
       throw new HttpError(409, "project_source_session_mismatch", "The requested snapshot does not match the authorized source session and base.");
     }
@@ -1067,7 +1069,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
       ["status", "--porcelain", "--untracked-files=normal"],
       worktree,
     );
-    if (status || headCommit !== session.landing_unit.base_commit) {
+    if (status || headCommit !== currentEditorBase(session)) {
       const error = new Error("Source realization requires a clean managed worktree.");
       error.code = status
         ? "delivery_art_source_realization_worktree_dirty"
@@ -1144,11 +1146,15 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     return { ...context, context_digest: contentDigest(JSON.stringify(context)) };
   }
 
+  function currentEditorBase(session) {
+    return deliveryEditorBase(session, projectWorkSessionStore?.readArtifact(session, DELIVERY_SOURCE_REALIZATION_RECORD));
+  }
+
   function assertRealizationBinding(session, changeSet) {
     if (
       changeSet?.schema_version !== 1 ||
       changeSet?.session_id !== session.session_id ||
-      changeSet?.base_commit !== session.landing_unit.base_commit ||
+      changeSet?.base_commit !== currentEditorBase(session) ||
       typeof changeSet?.commit_message !== "string" ||
       changeSet.commit_message.length < 10 ||
       !Array.isArray(changeSet?.operations) ||
@@ -1171,6 +1177,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
   function prepareRealizationOperations(worktree, changeSet) {
     const prepared = [];
     let totalBytes = 0;
+    let workingBytes = 0;
     for (const operation of changeSet.operations ?? []) {
       if (!["create", "replace", "delete", "patch"].includes(operation?.action) ||
           operation.action !== "patch" && Object.hasOwn(operation, "patch")) {
@@ -1189,6 +1196,8 @@ export function createDeliveryArtWorkSessionSourceAdapter({
       if (current && current.size > (isPatch ? MAX_PATCH_FILE_BYTES : MAX_REALIZATION_FILE_BYTES)) {
         throw new Error(`Source realization target exceeds the bounded text-file limit: ${normalized}.`);
       }
+      workingBytes += current?.size ?? 0;
+      if (workingBytes > 16 * 1024 * 1024) throw new Error("Edit fewer large files in a single source draft.");
       const currentBytes = exists ? readFileSync(target) : null;
       const currentContent = currentBytes === null ? null : strictSourceText(currentBytes);
       const currentDigest = currentContent === null ? null : contentDigest(currentContent);
@@ -1212,8 +1221,10 @@ export function createDeliveryArtWorkSessionSourceAdapter({
           throw new Error("Source realization requires well-formed UTF-8 text without binary NUL bytes.");
         }
         const size = Buffer.byteLength(finalContent, "utf8");
-        totalBytes += size;
-        if (size > (isPatch ? MAX_PATCH_FILE_BYTES : MAX_REALIZATION_FILE_BYTES) || totalBytes > 512 * 1024) {
+        totalBytes += isPatch ? Buffer.byteLength(operation.content) + Buffer.byteLength(operation.patch.before) : size;
+        workingBytes += size;
+        if (size > (isPatch ? MAX_PATCH_FILE_BYTES : MAX_REALIZATION_FILE_BYTES) || totalBytes > 512 * 1024 ||
+            workingBytes > 16 * 1024 * 1024) {
           throw new Error("Source realization change set exceeds the bounded content limit.");
         }
       }
@@ -1233,14 +1244,14 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     assertRealizationBinding(session, changeSet);
     const worktree = await resolveWorktree(session);
     const dirty = worktree && command(execFileSyncImpl, ["status", "--porcelain", "--untracked-files=normal"], worktree);
-    if (!worktree || dirty || command(execFileSyncImpl, ["rev-parse", "HEAD"], worktree) !== session.landing_unit.base_commit) {
+    if (!worktree || dirty || command(execFileSyncImpl, ["rev-parse", "HEAD"], worktree) !== changeSet.base_commit) {
       const error = new Error("Draft validation requires the existing clean exact-base managed worktree.");
       error.code = !worktree ? "delivery_art_source_realization_worktree_missing" :
         dirty ? "delivery_art_source_realization_worktree_dirty" : "delivery_art_source_realization_source_drift";
       throw error;
     }
     prepareRealizationOperations(worktree, changeSet);
-    return { schema_version: 1, session_id: session.session_id, base_commit: session.landing_unit.base_commit,
+    return { schema_version: 1, session_id: session.session_id, base_commit: changeSet.base_commit,
       change_set_digest: canonicalDigest(changeSet), valid: true };
   }
 

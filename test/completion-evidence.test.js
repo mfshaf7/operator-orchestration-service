@@ -64,6 +64,17 @@ test("validateCompletionSections accepts code-formatted paths with prose slash t
   assert.deepEqual(result.issues, []);
 });
 
+test("validateCompletionSections accepts changed-surface explanations in ordinary prose", () => {
+  const result = validateCompletionSections(buildCompletionSections({
+    changedSurfaces: "- `docs/api/openapi.json`: specifies the exact scope of a verification case.",
+    completionSummary: "Clarified the scope presented before verification.",
+    testResultEvidence: "- PASS: `npm test`",
+    validationEvidence: "- PASS: `git diff --check`",
+  }));
+
+  assert.equal(result.formattingValid, true);
+});
+
 test("validateCompletionSections rejects unexplained changed-surface references", () => {
   const result = validateCompletionSections(
     buildCompletionSections({

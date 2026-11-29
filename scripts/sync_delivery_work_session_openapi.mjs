@@ -998,6 +998,8 @@ const components = {
       schema_version: { const: 1 },
       workflow_id: { const: "delivery-art-source-realization" },
       retained_draft_available: { type: "boolean" },
+      editor_base_commit: { type: "string", pattern: "^[0-9a-f]{40}$",
+        description: "Verified applied commit used as the base for a follow-up edit on the same branch." },
       source_authorization: sourceAuthorization,
       source_access_scope: sourceAccessScope,
       session_id: { type: "string", minLength: 1 },

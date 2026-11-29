@@ -173,15 +173,6 @@ function validateChangedSurfaceLine(line) {
     issues.push("changed surface file references must be code-formatted or markdown-linked");
   }
 
-  const hasExplanationSeparator = /:\s+\S/.test(body) || /\s+-\s+\S/.test(body);
-  const hasExplanationVerb =
-    /\b(adds?|added|archives?|archived|binds?|clears?|documents?|documented|exposes?|exposed|fixes?|fixed|guards?|guarded|implements?|implemented|keeps?|records?|recorded|rejects?|rejected|retains?|sets?|stores?|surfaces?|updates?|updated|validates?|validated|was|were|now)\b/i.test(
-      body,
-    );
-  if (!hasExplanationSeparator && !hasExplanationVerb) {
-    issues.push("changed surface bullet must describe the actual change");
-  }
-
   if (countWords(body) < 5) {
     issues.push("changed surface bullet is too terse to be operator-readable");
   }

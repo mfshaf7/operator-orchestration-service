@@ -65,7 +65,9 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
   git(repoRoot, ["config", "user.name", "Operator"]);
   await writeFile(path.join(repoRoot, "README.md"), "base\n", "utf8");
   await writeFile(path.join(repoRoot, ".env.example"), "SERVICE_PORT=8080\n", "utf8");
-  const large = "baseline line one\n".repeat(5000);
+  const lineCount = 200_000;
+  const firstLine = 174_000;
+  const large = "baseline line one\n".repeat(lineCount);
   await writeFile(path.join(repoRoot, "large.txt"), large, "utf8");
   git(repoRoot, ["add", "README.md", "large.txt", ".env.example"]);
   git(repoRoot, ["commit", "-m", "base"]);
@@ -73,8 +75,10 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
   git(repoRoot, ["push", "--set-upstream", "origin", "main"]);
   const baseCommit = git(repoRoot, ["rev-parse", "HEAD"]);
   const reads = [];
+  let sourceRecord = null;
   const adapter = createDeliveryArtWorkSessionSourceAdapter({
     workspaceRoot,
+    projectWorkSessionStore: { readArtifact: () => sourceRecord },
     ...(internal ? {
       sourceLocation: owner => { assert.equal(owner, "owner-repo"); return { ...location, authority: proof }; },
       sourceGitReader: request => {
@@ -130,9 +134,9 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
   assert.match(context.context_digest, /^sha256:[0-9a-f]{64}$/);
   await assert.rejects(adapter.captureRealizationContext(session, { requestedPaths: ["large.txt"] }),
     { code: "delivery_art_source_realization_patch_required" });
-  const { files: [section] } = await adapter.captureRealizationContext(session, { requestedPaths: ["large.txt"], startLine: 200 });
+  const { files: [section] } = await adapter.captureRealizationContext(session, { requestedPaths: ["large.txt"], startLine: firstLine });
   assert.equal(section.content, "baseline line one\n".repeat(40));
-  assert.equal(section.region.offset_utf16, "baseline line one\n".length * 199);
+  assert.equal(section.region.offset_utf16, "baseline line one\n".length * (firstLine - 1));
   assert.equal(section.region.baseline_digest, digest(large));
   const worktree = await adapter.resolveWorktree(session);
   await writeFile(path.join(worktree, "README.md"), "uncommitted change\n");
@@ -200,7 +204,7 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
   assert.match(receipt.author, /^Agent Gary </);
   assert.equal(await readFile(path.join(worktree, "README.md"), "utf8"), "base\nrealized\n");
   assert.equal(await readFile(path.join(worktree, "large.txt"), "utf8"),
-    "baseline line one\n".repeat(199) + "revised line\n" + "baseline line one\n".repeat(4800));
+    "baseline line one\n".repeat(firstLine - 1) + "revised line\n" + "baseline line one\n".repeat(lineCount - firstLine));
   assert.equal(git(worktree, ["status", "--porcelain"]), "");
   assert.match(
     git(worktree, ["show", "-s", "--format=%B", "HEAD"]),
@@ -210,6 +214,23 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
   assert.equal(replay.head_commit, receipt.head_commit);
   assert.equal(replay.receipt_digest, receipt.receipt_digest);
   assert.equal(git(worktree, ["rev-list", "--count", `${baseCommit}..HEAD`]), "1");
+
+  sourceRecord = { attempts: [{ state: "source-created", change_set: changeSet,
+    change_set_digest: canonicalDigest(changeSet), source_receipt: receipt }] };
+  const current = await adapter.captureRealizationContext(session, { requestedPaths: ["README.md"] });
+  assert.equal(current.head_commit, receipt.head_commit);
+  assert.equal(current.files[0].content, "base\nrealized\n");
+  await assert.rejects(adapter.validateSourceRealization(session, changeSet), { code: "delivery_art_source_realization_change_set_invalid" });
+  const followUp = { ...changeSet, change_set_id: "change-set-1285-follow-up", base_commit: receipt.head_commit,
+    commit_message: "fix: address the first review",
+    operations: [{ action: "replace", path: "README.md", content: "base\nreviewed follow-up\n",
+      expected_digest: current.files[0].content_digest }] };
+  assert.equal((await adapter.validateSourceRealization(session, followUp)).base_commit, receipt.head_commit);
+  const second = await adapter.applySourceRealization(session, followUp);
+  assert.equal(second.base_commit, receipt.head_commit);
+  assert.equal(git(worktree, ["rev-parse", "HEAD^"]), receipt.head_commit);
+  assert.equal(git(worktree, ["rev-list", "--count", `${baseCommit}..HEAD`]), "2");
+  assert.equal(git(worktree, ["symbolic-ref", "--short", "HEAD"]), session.landing_unit.branch);
 });
 
 test("source adapter reconstructs a planned branch after worktree cleanup", async () => {

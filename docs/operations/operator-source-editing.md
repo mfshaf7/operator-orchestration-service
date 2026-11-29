@@ -131,7 +131,7 @@ The executor verifies the exact full-file digest and original range at
 validation and apply. The snapshot overlay and lost-commit replay reconstruct
 the same exact result. The section representation limits both original and
 replacement text to 16 KiB and limits the original and resulting file to
-256 KiB. The total apply budget and future serialized wire check still apply.
+4 MiB. The total apply budget and serialized wire check still apply.
 The retained patch can be read and reviewed through the existing draft route.
 
 The issued caller, admitted path, clean checked-out base, expected draft
@@ -139,6 +139,13 @@ revision and separate source lease are still enforced. Section edits are
 available through manual Delivery authoring. Before reverting to a runtime that
 only understands whole-file drafts, resolve or retain existing section drafts
 with their paired owner revision.
+
+An applied Delivery draft can be followed by a new draft on the same unmerged
+branch. The original Work Session and each apply receipt remain the source of
+truth. The executor verifies the receipt chain and uses its latest commit as
+the next editor baseline. The next draft needs a fresh digest review and
+source acceptance. When the next commit is published, review the new pull
+request head through the usual Work Session controls.
 
 ## Amend a model proposal or recover a save
 

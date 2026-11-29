@@ -2871,6 +2871,7 @@ export function createDeliveryService({
       piObjectiveReviewOutcome,
       plannedBusinessValue,
       remainingWork,
+      requireUnstartedRepositoryCorrection = false,
       responsibleLogin,
       riskDisposition,
       riskOwner,
@@ -2893,7 +2894,7 @@ export function createDeliveryService({
       }
 
       try {
-        const result = await openProjectClient.updateDeliveryWorkItem({
+        const update = () => openProjectClient.updateDeliveryWorkItem({
           acceptanceCriteria,
           actualBusinessValue,
           assigneeLogin,
@@ -2921,6 +2922,7 @@ export function createDeliveryService({
           plannedBusinessValue,
           recordId,
           remainingWork,
+          ...(requireUnstartedRepositoryCorrection ? { requireUnstartedRepositoryCorrection } : {}),
           responsibleLogin,
           riskDisposition,
           riskOwner,
@@ -2937,6 +2939,22 @@ export function createDeliveryService({
           wsjfTimeCriticality,
           wsjfUserBusinessValue,
         });
+
+        let result;
+        if (requireUnstartedRepositoryCorrection) {
+          if (!workSessionStore) {
+            throw new HttpError(503, "delivery_repository_session_unavailable", "Work Session records could not be checked. Try again before changing the repository.");
+          }
+          const target = toWorkItemId(recordId);
+          result = await workSessionStore.withLock(`mutation:${target}`, async () => {
+            if (workSessionStore.readByAlias(target)) {
+              throw new HttpError(409, "delivery_repository_session_exists", "This story already has a Work Session. Review that session before changing its repository.");
+            }
+            return update();
+          });
+        } else {
+          result = await update();
+        }
 
         audit.emit({
           backend: {

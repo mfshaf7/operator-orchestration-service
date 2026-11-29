@@ -33460,7 +33460,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 262144
+              "maximum": 4194304
             },
             "description": "With one path, read up to 40 lines and bind the exact file digest for a manual section edit."
           }
@@ -87944,6 +87944,11 @@
           "retained_draft_available": {
             "type": "boolean"
           },
+          "editor_base_commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$",
+            "description": "Verified applied commit used as the base for a follow-up edit on the same branch."
+          },
           "source_authorization": {
             "type": "object",
             "additionalProperties": false,
@@ -96864,7 +96869,7 @@
                     "offset_utf16": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 262144
+                      "maximum": 4194304
                     },
                     "before": {
                       "type": "string",
@@ -97216,7 +97221,7 @@
                     "baseline_bytes": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 262144
+                      "maximum": 4194304
                     }
                   },
                   "required": [
@@ -104675,7 +104680,7 @@
                     "offset_utf16": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 262144
+                      "maximum": 4194304
                     },
                     "before": {
                       "type": "string",
