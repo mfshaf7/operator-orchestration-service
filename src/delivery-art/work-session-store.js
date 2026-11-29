@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -475,14 +476,26 @@ export function createDeliveryArtWorkSessionStore({
     return readSessionFile(sessionPath(sessionId)) ?? (predecessor ? readSessionFile(preparedSessionPath(sessionId)) : null);
   }
 
-  function listSessions(replacementFor = readReplacement) {
+  function listSessions(replacementFor = readReplacement, onUnavailable) {
     const sessionsRoot = path.join(root, "sessions");
     if (!existsSync(sessionsRoot)) {
       return [];
     }
     return readdirSync(sessionsRoot, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
-      .map((entry) => readBySessionId(decodeURIComponent(entry.name), replacementFor))
+      .map((entry) => {
+        let sessionId;
+        try {
+          sessionId = decodeURIComponent(entry.name);
+          return readBySessionId(sessionId, replacementFor);
+        } catch (error) {
+          const damaged = ["delivery_art_work_session_state_corrupt", "delivery_art_work_session_state_invalid",
+            "delivery_art_work_session_absolute_path_forbidden", "delivery_art_work_session_secret_field_forbidden"].includes(error.code);
+          if (!onUnavailable || (!damaged && !(error instanceof URIError))) throw error;
+          onUnavailable(/^work-session:(delivery-[1-9][0-9]*):/.exec(sessionId ?? "")?.[1] ?? null);
+          return null;
+        }
+      })
       .filter(Boolean)
       .sort((left, right) => left.session_id.localeCompare(right.session_id));
   }
@@ -511,7 +524,7 @@ export function createDeliveryArtWorkSessionStore({
     return matches[0] ?? null;
   }
 
-  function writeSession(session, { durable = false } = {}) {
+  function assertSession(session) {
     const validation = validateSession(session);
     if (!validation.valid) {
       throw new DeliveryArtWorkSessionStoreError(
@@ -521,14 +534,57 @@ export function createDeliveryArtWorkSessionStore({
       );
     }
     assertCoordinationOnly(session);
-    (durable ? persistPrivate : atomicWrite)(sessionPath(session.session_id), session);
+  }
+
+  function indexSession(session) {
     const index = readIndex();
     for (const alias of session.aliases) {
       const existing = indexedSessionIds(index, alias);
       index.aliases[alias] = [...new Set([...existing, session.session_id])].sort();
     }
-    atomicWrite(indexPath, index);
+    persistPrivate(indexPath, index);
+  }
+
+  function writeSession(session) {
+    assertSession(session);
+    persistPrivate(sessionPath(session.session_id), session);
+    indexSession(session);
     return session;
+  }
+
+  function initializeSession(session, artifacts) {
+    assertSession(session);
+    const destination = sessionDirectory(session.session_id);
+    if (existsSync(destination)) {
+      throw new DeliveryArtWorkSessionStoreError("delivery_art_work_session_state_exists", "Review the existing Work Session before starting it again.");
+    }
+    const directory = path.dirname(destination);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    syncPrivateDirectory(root);
+    const staging = mkdtempSync(path.join(root, ".session-start-"));
+    try {
+      for (const [file, value] of artifacts) {
+        const relative = path.relative(destination, artifactPath(session, file));
+        if (path.dirname(relative) !== "artifacts") {
+          throw new DeliveryArtWorkSessionStoreError("delivery_art_work_session_state_invalid", "Invalid initial session artifact.");
+        }
+        persistPrivate(path.join(staging, relative), value);
+      }
+      persistPrivate(path.join(staging, "session.json"), session);
+      indexSession(session);
+      renameSync(staging, destination);
+      syncPrivateDirectory(directory);
+      syncPrivateDirectory(root);
+      return session;
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+  }
+
+  function sessionInventory() {
+    const unavailable = new Set();
+    const sessions = listSessions(readReplacement, deliveryId => unavailable.add(deliveryId));
+    return { sessions, unavailable };
   }
 
   function removeSession(session) {
@@ -611,7 +667,7 @@ export function createDeliveryArtWorkSessionStore({
       if (canonicalDigest(prepared) !== canonicalDigest(replacement)) {
         throw new DeliveryArtWorkSessionStoreError("delivery_art_work_session_state_corrupt", "The activated replacement record could not be verified.");
       }
-      writeSession(prepared, { durable: true });
+      writeSession(prepared);
     }
     removeSession(previous);
     rmSync(preparedSessionPath(replacement.session_id), { force: true });
@@ -688,7 +744,7 @@ export function createDeliveryArtWorkSessionStore({
 
   function writeCommandRecord(commandId, record) {
     assertCoordinationOnly(record, "command_record");
-    (record.action === "reconstruct" ? persistPrivate : atomicWrite)(commandRecordPath(commandId), record);
+    persistPrivate(commandRecordPath(commandId), record);
     return record;
   }
 
@@ -744,7 +800,7 @@ export function createDeliveryArtWorkSessionStore({
       persistPrivate(artifactPath(session, relativeFile), value);
       return;
     }
-    atomicWrite(artifactPath(session, relativeFile), value);
+    persistPrivate(artifactPath(session, relativeFile), value);
   }
 
   function readArtifact(session, relativeFile) {
@@ -1237,7 +1293,9 @@ export function createDeliveryArtWorkSessionStore({
     decisionPath,
     inspectManagedResource,
     listRecoveredSessions,
+    initializeSession,
     listSessions,
+    sessionInventory,
     managedStateRoot,
     readArtifact,
     readByAlias,

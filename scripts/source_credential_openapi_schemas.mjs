@@ -59,6 +59,11 @@ export const sourceCredentialSchemas = {
     preparations: { type: "array", maxItems: 200, items: ref("SourceCredentialPreparation") } }),
 };
 
+sourceCredentialSchemas.SourceCredentialStartAccess = closed({
+  ...sourceCredentialSchemas.SourceCredentialPreparation.properties,
+  start_access: { enum: ["active", "renewal-required", "scope-changed"] },
+});
+
 // Keep ordinary schemas closed and unchanged. Only the authenticated Platform
 // operation boundary dispatches the explicitly marked repository purpose.
 sourceCredentialSchemas.SourceBootstrapSubject = closed({ kind: { const: "repository-bootstrap" },

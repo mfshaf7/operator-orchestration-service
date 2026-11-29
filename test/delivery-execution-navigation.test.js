@@ -120,10 +120,10 @@ test("overview reads existing caller-bound sessions once without Git or provider
   const service=createDeliveryService({openProjectClient:{
     async listPrototypeDeliveryApplicationTargets(){return [{recordId:1,recordRef:"openproject://work_packages/1",status:"new",title:"Package"}];},
     async listDeliveryScopedInitiatives(){return [structuredClone(item)];},
-  },workSessionStore:{listSessions(){reads++;return [
+  },workSessionStore:{sessionInventory(){reads++;return {unavailable:new Set(),sessions:[
     {delivery_id:"delivery-1",session_id:"work-session:delivery-1:local",caller_id:"console",covered_work_item_ids:["work-item-3"],updated_at:"2026-11-17T01:00:00Z"},
     {delivery_id:"delivery-1",session_id:"work-session:delivery-1:other",caller_id:"another-caller",covered_work_item_ids:["work-item-3"]},
-  ];}}});
+  ]};}}});
   const result=await service.listDeliveryConsoleOverview({callerId:"console"});
   assert.equal(reads,1);const projected=result.operational_initiatives[0];
   assert.equal(projected.work_sessions.length,1);assert.equal(projected.work_sessions[0].state,"recorded");

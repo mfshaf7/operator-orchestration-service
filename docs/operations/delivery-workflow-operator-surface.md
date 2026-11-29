@@ -2012,6 +2012,22 @@ Done and retired child graphs are explicitly deferred, never projected as empty
 or zero descendants. Original stage history and exact command/readiness reads
 remain independent. The overview admits at most8192 roots; its operational tree
 projection retains the existing8192-node and512-initiative consumer bounds.
+If a Work Session record cannot be read, the overview marks the affected
+package with `work_session_read_unavailable` and continues projecting the
+readable sessions. Exact session reads retain their validation checks.
+
+Work Session command clients can send `Prefer: respond-async`. A `202`
+confirms the original command was durably recorded. Read that command by ID
+for its outcome or an opened pull request. If the command remains pending and
+its executor no longer owns its lock, read the current Work Session before
+taking further action. An absent terminal result does not authorize replay.
+
+For a prospective Delivery session, read its source preparation with
+`verify_start=true` to check the approved scope against the current owner
+state. A matching approval with a temporary credential near expiry reports
+`renewal-required`. The explicit Start request follows existing renewal and
+lease checks. A changed scope requires review of the current work and a
+replacement approval.
 
 Intake does not block initial inventory display. Normal Console reads use
 `GET /v1/delivery-intake/sources?limit=20&page=1`, then `page.has_more` to

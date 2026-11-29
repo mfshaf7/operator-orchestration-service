@@ -1208,7 +1208,9 @@ const commandOperation = ({ action, description, schemaName }) => ({
     description,
     operationId: `${action}DeliveryArtWorkSession`,
     security,
-    parameters: [parameter, operatorParameter],
+    parameters: [parameter, operatorParameter, { name: "Prefer", in: "header", required: false,
+      schema: { type: "string", enum: ["respond-async"] },
+      description: "Request an early acknowledgement after the exact command has been durably recorded." }],
     requestBody: {
       required: true,
       description: action === "start"
@@ -1236,6 +1238,13 @@ const commandOperation = ({ action, description, schemaName }) => ({
             example: responseExample,
           },
         },
+      },
+      202: {
+        description: "The exact command was recorded. Read its original command result to follow completion.",
+        headers: { "Preference-Applied": { schema: { type: "string", enum: ["respond-async"] } } },
+        content: { "application/json": { schema: { type: "object", additionalProperties: false,
+          required: ["command_id", "state"], properties: { command_id: commandId, state: { const: "pending" } } },
+          example: { command_id: "work-session-command:example", state: "pending" } } },
       },
       400: errorResponse("The command envelope is invalid."),
       401: errorResponse("Caller authentication is missing or invalid."),
@@ -1786,6 +1795,7 @@ const paths = {
               command_id: commandId,
               state: { enum: ["unconfirmed", "pending", "completed", "failed"] },
               rebuild_revision: { type: "string", format: "date-time", description: "Original expected revision for an accepted, resumable rebuild command." },
+              recovery_required: { type: "boolean", description: "The accepted command is still pending and its executor no longer holds the command lock. Inspect owner state before any further action." },
               publication: { type: "object", additionalProperties: false, required: ["url", "head_commit"],
                 description: "The provider-confirmed open pull request for this command while verification continues.",
                 properties: { url: { type: "string", format: "uri" }, head_commit: { type: "string", pattern: "^[0-9a-f]{40}$" } } },

@@ -3,7 +3,11 @@ import { createDeliveryArtSourceRealizationService } from "../src/delivery-art/s
 import { loadOpenApiSpec, resolveOperation, validateValueAgainstSchema } from "../scripts/api_contract_tools.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -108,7 +112,7 @@ function result(current) {
 
 function createHarness(
   store,
-  { available = true, lifecycleContext = null, sourceRealization = null, sourceCredentials = null, onContinue = null } = {},
+  { available = true, lifecycleContext = null, sourceRealization = null, sourceCredentials = null, onContinue = null, onClose = null, resolveArtifact = null } = {},
 ) {
   const controller = {
     async prepareSourceCredential() { return { source_start_digest: `sha256:${"a".repeat(64)}` }; },
@@ -166,6 +170,7 @@ function createHarness(
       return result(store.readByAlias("work-item-1024"));
     },
     async close() {
+      if (onClose) return onClose();
       return {
         ...result(store.readByAlias("work-item-1024")),
         state: "closed",
@@ -178,6 +183,7 @@ function createHarness(
     lifecycleContext,
     sourceRealization,
     sourceCredentials,
+    resolveArtifact,
     store,
   });
 }
@@ -242,17 +248,46 @@ test("terminal work close invokes exact source revocation and exposes pending ow
   const store = createStore(root); store.writeSession(session());
   store.writeArtifact(session(), "artifacts/source-intent.json", { schema_version: 1, artifact_type: "delivery-art-source-intent-binding", session_id: session().session_id, source_intent_ref: "source-intent:terminal" });
   const stops = [];
+  let responseLost = false;
   const sourceCredentials = {
     async ensureSourceCredential() { throw new Error("close must not renew source credentials"); },
     async withSourceLease() { throw new Error("cleanup is not a new Gary source effect"); },
-    async stopSourceCredential(scope) { stops.push(scope); return { state: "queued", operation_id: "platform-operation:revoke-terminal" }; },
+    async stopSourceCredential(scope) {
+      stops.push(scope);
+      if (responseLost) throw new Error("Platform close response lost");
+      return { state: "queued", operation_id: "platform-operation:revoke-terminal" };
+    },
   };
-  const service = createHarness(store, { sourceCredentials });
+  const current = session();
+  const artifactRef = "wgcf://artifacts/delivery-art/sha256/" + "c".repeat(64);
+  const cleanup = { session_id: current.session_id, delivery_id: current.delivery_id, closed_by: current.operator.id,
+    protected_evidence_refs: ["openproject://work_packages/1024", artifactRef] };
+  const service = createHarness(store, {
+    sourceCredentials,
+    onClose: () => ({ ...result(current), state: "closed", cleanup_receipt: cleanup }),
+    resolveArtifact: async ({ reference }) => {
+      assert.equal(reference.uri, artifactRef);
+      return { artifact: { artifact_type: "art_review_packet", status: "finalized", delivery_id: current.delivery_id,
+        custody: { state: "durable" }, operator: { id: current.operator.id }, covered_work_item_ids: ["work-item-1024"],
+        landing_unit: { evidence_kind: "merged_pr", pr_url: "https://github.com/example/work/pull/43" },
+        readiness: { level: "operating-ready" }, evidence: { tests: [{ name: "Review test", result: "pass" }] } } };
+    },
+  });
   const closed = await service.execute({ action: "close", callerId: "operator:workspace-owner", workItemId: "1024",
     command: { command_id: "work-session-command:close-with-revoke", expected_session_revision: session().updated_at } });
   assert.equal(stops.length, 1); assert.equal(stops[0].intentId, "source-intent:terminal");
   assert.equal(closed.source_authorization.state, "revocation-pending");
   assert.equal(closed.next_action.code, "source-revocation-pending");
+  assert.deepEqual(closed.closed_review.pull_request_urls, ["https://github.com/example/work/pull/43"]);
+  const recorded = service.readCommand({ callerId: current.caller_id, workItemId: "1024", commandId: closed.command_receipt.command_id });
+  assert.deepEqual(recorded.result.closed_review.passed_checks, ["Review test"]);
+  assert.equal(recorded.result.closed_review.verification_recorded, true);
+  responseLost = true;
+  const unknownRevocation = await service.execute({ action: "close", callerId: "operator:workspace-owner", workItemId: "1024",
+    command: { command_id: "work-session-command:close-with-unconfirmed-revoke", expected_session_revision: current.updated_at } });
+  assert.equal(unknownRevocation.state, "closed");
+  assert.equal(unknownRevocation.source_authorization.state, "revocation-required");
+  assert.deepEqual(unknownRevocation.closed_review, closed.closed_review);
 });
 
 test("retired session reads keep the exact access closure until Platform confirms it", async t => {
@@ -317,6 +352,73 @@ test("a pending publication exposes the exact owner-confirmed PR without executi
   assert.equal(read().state, "completed");
   assert.equal((await service.execute(input)).replayed, true);
   assert.equal(runs, 1);
+});
+
+test("an interrupted initialization stays hidden and a damaged session is isolated from inventory", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "oos-work-initialize-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createStore(root), current = session();
+  const evidence = { state: "draft" };
+  const processLoss = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { createDeliveryArtWorkSessionStore } from ${JSON.stringify(new URL("../src/delivery-art/work-session-store.js", import.meta.url).href)};
+    ${valid.toString()}
+    ${createStore.toString()}
+    const [root, session] = [process.argv[1], JSON.parse(process.argv[2])];
+    const store = createStore(root);
+    store.initializeSession(session, [
+      [session.artifacts.evidence_file, { state: "draft" }],
+      [session.artifacts.work_start_file, { toJSON() { process.kill(process.pid, "SIGKILL"); } }],
+    ]);
+  `, root, JSON.stringify(current)], { timeout: 5000, encoding: "utf8" });
+  assert.equal(processLoss.signal, "SIGKILL", processLoss.stderr);
+  assert.equal(createStore(root).readByAlias("work-item-1024"), null);
+  store.initializeSession(current, [[current.artifacts.evidence_file, evidence]]);
+  const reopened = createStore(root);
+  assert.deepEqual(reopened.readByAlias("work-item-1024"), current);
+  assert.deepEqual(reopened.readArtifact(current, current.artifacts.evidence_file), evidence);
+  const other = { ...current, session_id: "work-session:delivery-887:other", delivery_id: "delivery-887", aliases: ["other"] };
+  store.initializeSession(other, []);
+  await writeFile(path.join(path.dirname(path.dirname(store.artifactPath(other, other.artifacts.evidence_file))), "session.json"), "{");
+  assert.deepEqual(reopened.sessionInventory(), { sessions: [current], unavailable: new Set(["delivery-887"]) });
+  assert.throws(() => reopened.readByAlias("other"), { code: "delivery_art_work_session_state_corrupt" });
+});
+
+test("HTTP acknowledgement is returned while the exact durable command is still running", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "oos-work-acceptance-"));
+  const store = createStore(root), current = session();
+  store.writeSession(current);
+  let finish;
+  const deferred = new Promise(resolve => { finish = resolve; });
+  const service = createHarness(store, { onContinue: () => deferred });
+  const credentials = { "x-oos-caller-id": current.caller_id, "x-oos-caller-secret": "test-secret", "x-oos-operator-id": current.operator.id };
+  const config = loadConfig({
+    CALLER_ALLOWED_IDS: current.caller_id,
+    CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [current.caller_id]: "test-secret" }),
+    OOS_DELIVERY_WORK_SESSION_CALLER_OPERATOR_BINDINGS_JSON: JSON.stringify({ [current.caller_id]: current.operator.id }),
+  });
+  const server = createServer(createApp({ config, deliveryArtWorkSessionService: service }));
+  server.listen(0, "127.0.0.1");
+  t.after(async () => { finish(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); });
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${server.address().port}/v1/delivery-work-items/1024/work-session`;
+  const command = { command_id: "work-session-command:early-ack", expected_session_revision: current.updated_at };
+  const response = await fetch(`${base}/continue`, { method: "POST",
+    headers: { ...credentials, "Content-Type": "application/json", Prefer: "respond-async" },
+    body: JSON.stringify({ command }), signal: AbortSignal.timeout(5000) });
+  assert.equal(response.status, 202);
+  assert.equal(response.headers.get("preference-applied"), "respond-async");
+  const pending = { command_id: command.command_id, state: "pending" };
+  assert.deepEqual(await response.json(), pending);
+  const lookup = () => fetch(`${base}/commands/${encodeURIComponent(command.command_id)}`, { headers: credentials }).then(value => value.json());
+  assert.deepEqual(await lookup(), pending);
+  assert.equal(createStore(root).readCommandRecord(command.command_id).state, "pending");
+  finish();
+  for (let check = 0; check < 100 && store.readCommandRecord(command.command_id).state !== "completed"; check++) await delay(10);
+  assert.equal((await lookup()).result.command_receipt.command_id, command.command_id);
+  const interrupted = "work-session-command:interrupted";
+  store.writeCommandRecord(interrupted, { ...store.readCommandRecord(command.command_id), command_id: interrupted, state: "pending" });
+  const outcome = await fetch(`${base}/commands/${encodeURIComponent(interrupted)}`, { headers: credentials }).then(value => value.json());
+  assert.deepEqual(outcome, { command_id: interrupted, state: "pending", recovery_required: true });
 });
 
 test("completed realization acknowledgements remain readable after source authorization stops", async () => {

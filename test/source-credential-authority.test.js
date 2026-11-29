@@ -159,6 +159,26 @@ test("prepared scope cannot write or renew before exact issue approval", async t
   await assert.rejects(f.lease(prepared.intent_id), { code: "platform_source_renewal_required" });
 });
 
+test("prospective access read distinguishes a changed scope from a renewable credential", async t => {
+  const f = fixture(t);
+  const prepared = await f.prepare();
+  const issued = command(prepared);
+  await f.auth(issued);
+  await f.observe(issued);
+  const lookup = { callerId: CALLER, intentId: prepared.intent_id, verifyStart: true };
+  assert.equal((await f.service.readSourcePreparation(lookup)).start_access, "active");
+  f.setTime("2026-10-18T10:56:00.000Z");
+  assert.equal((await f.service.readSourcePreparation(lookup)).start_access, "renewal-required");
+  f.setPlan(plan({ source_start_digest: d("5"), fetched_base: "b".repeat(40) }));
+  assert.equal((await f.service.readSourcePreparation(lookup)).start_access, "scope-changed");
+  await assert.rejects(f.lease(prepared.intent_id), { code: "platform_source_renewal_required" });
+  f.setTime(NOW);
+  await assert.rejects(f.lease(prepared.intent_id), { code: "platform_source_start_changed" });
+  f.setVerifyHook(() => { throw Object.assign(new Error("Owner unavailable"), { code: "platform_source_subject_unavailable" }); });
+  await assert.rejects(f.service.readSourcePreparation(lookup), { code: "platform_source_subject_unavailable" });
+  assert.equal(f.submits, 0);
+});
+
 test("a rebuilt Delivery session prepares replacement access after verified predecessor closure", async t => {
   const sessionId = "work-session:delivery-42:source-example";
   const successorSessionId = `${sessionId}:r1`;

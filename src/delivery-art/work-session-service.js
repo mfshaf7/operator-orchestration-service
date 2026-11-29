@@ -653,6 +653,22 @@ export function createDeliveryArtWorkSessionService({
     };
   }
 
+  async function readCommandWithRecovery(input) {
+    const observed = readCommand(input);
+    if (observed.state !== "pending") return observed;
+    const record = store.readCommandRecord(input.commandId);
+    if (!record?.tracked_acceptance || record.action === "reconstruct") return observed;
+    try {
+      return await store.withLock(`command:${input.commandId}`, () => {
+        const current = readCommand(input);
+        return current.state === "pending" ? { ...current, recovery_required: true } : current;
+      });
+    } catch (error) {
+      if (error.code === "delivery_art_work_session_locked") return observed;
+      throw error;
+    }
+  }
+
   async function inspect({ callerId, decision = null, operatorId, workItemId: workItemIdInput }) {
     await assertExecutorAvailable();
     operatorId ??= callerId;
@@ -826,6 +842,7 @@ export function createDeliveryArtWorkSessionService({
     command: input,
     operatorId,
     workItemId: workItemIdInput,
+    onAccepted,
   }) {
     if (!COMMAND_ACTIONS.has(action)) {
       throw new DeliveryArtWorkSessionServiceError(
@@ -921,6 +938,7 @@ export function createDeliveryArtWorkSessionService({
               operator_id: operatorId,
               request_digest: requestDigest,
               state: "pending",
+              ...(onAccepted ? { tracked_acceptance: true } : {}),
               work_item_id: workItemId,
               started_at: startedAt,
               ...(action === "reconstruct" ? {
@@ -943,6 +961,7 @@ export function createDeliveryArtWorkSessionService({
             }
 
             try {
+              onAccepted?.({ command_id: command.command_id, state: "pending" });
               const recordPublication = ({ url, head_commit }) => {
                 if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/.test(url ?? "") &&
                     /^[0-9a-f]{40}$/.test(head_commit ?? "")) {
@@ -989,14 +1008,14 @@ export function createDeliveryArtWorkSessionService({
                     result = { ...result, source_authorization: { intent_ref: reference, session_id: predecessor.session_id,
                       state: stopped.state === "succeeded" ? "revoked" : "revocation-pending", operation_ref: stopped.operation_id } };
                     if (stopped.state !== "succeeded") result.next_action = { code: "source-revocation-pending", authority: "platform-engineering", reason: "Follow the retained Platform operation to confirm exact credential revocation." };
-                  } catch (error) {
+                  } catch {
                     result = { ...result, source_authorization: { intent_ref: reference, session_id: predecessor.session_id, state: "revocation-required", operation_ref: null },
                       next_action: { code: "source-revocation-required", authority: "platform-engineering", reason: "Source authorization closure is not confirmed; use the same source-intent Platform revocation action." } };
-                    if (!error?.code) throw error;
                   }
                   }
                 }
               }
+              result = await withClosedReview(result);
               const completedAt = clock().toISOString();
               const receiptBody = {
                 caller_id: callerId,
@@ -1078,6 +1097,7 @@ export function createDeliveryArtWorkSessionService({
     projectContext,
     read,
     readCommand,
+    readCommandWithRecovery,
     readRealization,
     readRealizationSource,
     reconstruct,

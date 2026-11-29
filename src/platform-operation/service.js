@@ -308,9 +308,10 @@ export function createPlatformOperationService({
       const operatorId = assertCaller(operatorBindings, callerId);
       return requireSourceAuthority().prepare({ callerId, operatorId, input });
     },
-    async readSourcePreparation({ callerId, intentId }) {
+    async readSourcePreparation({ callerId, intentId, verifyStart = false }) {
       const operatorId = assertCaller(operatorBindings, callerId);
-      return requireSourceAuthority().read({ callerId, operatorId, intentId });
+      const authority = requireSourceAuthority();
+      return verifyStart ? authority.inspectStartAccess({ callerId, operatorId, intentId }) : authority.read({ callerId, operatorId, intentId });
     },
     async stopUnissuedSourcePreparation({ callerId, operatorId, intentId }) {
       assertOperator(operatorBindings, callerId, operatorId);
