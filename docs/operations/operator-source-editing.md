@@ -177,7 +177,9 @@ The Stage 2 source and command foundation builds a runtime snapshot from the
 complete admitted Git tree and an exact operator save. It uses the canonical
 source session, current repository custody, the admitted app and dependency
 roots, and the reviewed Platform setup revision. A source lease is required
-for a new capture or dispatch. Existing Save remains inert.
+for a new capture or dispatch. Existing Save remains inert. A project set up
+without a running app can still save source. The Broker declines Run before
+capturing a snapshot or recording a command for that setup.
 
 The host source executor reads the retained draft and its acknowledgement from
 the existing private authoring state. It writes regular files, including
