@@ -32,6 +32,7 @@ test("native source runner selects existing composed record custody without chan
   writeFileSync(path.join(oos, "src/delivery-art/source-executor-server.js"), `console.log(JSON.stringify({
     freshness: process.env.OOS_RECORD_AUTHORITY_FRESHNESS_REQUIRED ?? null,
     authority: process.env.OOS_WORKSPACE_INVENTORY_AUTHORITY_ROOT ?? null,
+    workState: process.env.OOS_ART_WORK_STATE_ROOT ?? null,
     identity: process.env.OOS_AGENT_SOURCE_IDENTITY_ENABLED,
     contract: process.env.OOS_AGENT_SOURCE_IDENTITY_CONTRACT_PATH
   }));`);
@@ -50,6 +51,7 @@ DELIVERY_SOURCE_EXECUTOR_SOCKET="$SOURCE_ADMISSION_TEST_ROOT/socket"
 DELIVERY_SOURCE_EXECUTOR_ID=synthetic-executor
 DELIVERY_SOURCE_EXECUTOR_SECRET=synthetic-test-only
 DELIVERY_SOURCE_EXECUTOR_RESULT_STORE="$SOURCE_ADMISSION_TEST_ROOT/results"
+DELIVERY_WORK_SESSION_STATE="$SOURCE_ADMISSION_TEST_ROOT/work-session-state"
 WORKSPACE_ROOT="$SOURCE_ADMISSION_TEST_ROOT"
 AGENT_SOURCE_IDENTITY_ROOT="$SOURCE_ADMISSION_TEST_ROOT/identity"
 REFINEMENT_CATALOG_COMPOSITION_ID=refinement-catalog
@@ -61,10 +63,12 @@ REFINEMENT_CATALOG_COMPOSITION_ID=refinement-catalog
   const standalone = spawnSync("bash", [runner], { env, encoding: "utf8" });
   assert.equal(standalone.status, 0, standalone.stderr);
   assert.equal(JSON.parse(standalone.stdout).freshness, null);
+  assert.equal(JSON.parse(standalone.stdout).workState, path.join(root, "work-session-state"));
   const composed = spawnSync("bash", [runner], { env: { ...env, DEVINT_COMPOSITION_ID: "refinement-catalog" }, encoding: "utf8" });
   assert.equal(composed.status, 0, composed.stderr);
   const actual = JSON.parse(composed.stdout);
   assert.equal(actual.freshness, "true");
+  assert.equal(actual.workState, path.join(root, "work-session-state"));
   assert.equal(actual.authority, path.join(state, "record-authority/workspace-governance"));
   assert.equal(actual.identity, "true");
   assert.equal(actual.contract, path.join(oos, "contracts/delivery-art-work-session/agent-source-identity.json"));
