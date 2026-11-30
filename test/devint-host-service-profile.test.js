@@ -33,6 +33,7 @@ test("native source runner selects existing composed record custody without chan
     freshness: process.env.OOS_RECORD_AUTHORITY_FRESHNESS_REQUIRED ?? null,
     authority: process.env.OOS_WORKSPACE_INVENTORY_AUTHORITY_ROOT ?? null,
     workState: process.env.OOS_ART_WORK_STATE_ROOT ?? null,
+    snapshot: process.env.OOS_PROJECT_RUNTIME_SNAPSHOT_ROOT || null,
     identity: process.env.OOS_AGENT_SOURCE_IDENTITY_ENABLED,
     contract: process.env.OOS_AGENT_SOURCE_IDENTITY_CONTRACT_PATH
   }));`);
@@ -64,16 +65,39 @@ REFINEMENT_CATALOG_COMPOSITION_ID=refinement-catalog
   assert.equal(standalone.status, 0, standalone.stderr);
   assert.equal(JSON.parse(standalone.stdout).freshness, null);
   assert.equal(JSON.parse(standalone.stdout).workState, path.join(root, "work-session-state"));
-  const composed = spawnSync("bash", [runner], { env: { ...env, DEVINT_COMPOSITION_ID: "refinement-catalog" }, encoding: "utf8" });
+  const composedEnv = { ...env, DEVINT_COMPOSITION_ID: "refinement-catalog",
+    OOS_PROJECT_RUNTIME_SNAPSHOT_ROOT: path.join(root, "ambient") };
+  const runComposed = () => spawnSync("bash", [runner], { env: composedEnv, encoding: "utf8" });
+  const composed = runComposed();
   assert.equal(composed.status, 0, composed.stderr);
   const actual = JSON.parse(composed.stdout);
   assert.equal(actual.freshness, "true");
   assert.equal(actual.workState, path.join(root, "work-session-state"));
   assert.equal(actual.authority, path.join(state, "record-authority/workspace-governance"));
+  assert.equal(actual.snapshot, null);
   assert.equal(actual.identity, "true");
   assert.equal(actual.contract, path.join(oos, "contracts/delivery-art-work-session/agent-source-identity.json"));
+  const privateState = path.join(state, "private");
+  mkdirSync(privateState, { recursive: true, mode: 0o700 });
+  const resolvedPolicy = path.join(privateState, "provider-policy.yaml");
+  const decision = `sha256:${"a".repeat(64)}`;
+  const admitted = {
+    runtime_state_root: state,
+    security: { status: "accepted", decision_digest: decision },
+    project_runtime: { enabled: true, security_decision_digest: decision, reviewed_admissions: { project: {} } },
+  };
+  writeFileSync(resolvedPolicy, JSON.stringify(admitted), { mode: 0o600 });
+  const project = runComposed();
+  assert.equal(project.status, 0, project.stderr);
+  assert.equal(JSON.parse(project.stdout).snapshot, path.join(state, "project-runtime/snapshots"));
+  admitted.project_runtime.security_decision_digest = `sha256:${"b".repeat(64)}`;
+  writeFileSync(resolvedPolicy, JSON.stringify(admitted));
+  const foreignDecision = runComposed();
+  assert.notEqual(foreignDecision.status, 0);
+  assert.match(foreignDecision.stderr, /requires current Platform admission/);
+
   writeFileSync(policy, JSON.stringify({ runtime_state_root: "relative-path", record_authority: { enabled: true } }));
-  const invalid = spawnSync("bash", [runner], { env: { ...env, DEVINT_COMPOSITION_ID: "refinement-catalog" }, encoding: "utf8" });
+  const invalid = runComposed();
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /refused: composed source admission/);
   assert.equal(invalid.stdout, "");

@@ -188,10 +188,13 @@ manifest binds the original command, source revision, custody, setup, paths,
 modes, sizes and SHA-256 digests in the
 [source snapshot contract](../../contracts/project-runtime/source-snapshot.schema.json).
 Its publication follows the durable blob
-writes. The executor command carries bounded references and metadata. The
-private snapshot volume must be configured for an isolated composition by its
-owner. The configured runtime is responsible for reading and verifying the
-manifest and blobs before copying them to an isolated project area.
+writes. The executor command carries bounded references and metadata. For
+the complete Console composition, the host executor uses the same
+installation-private snapshot directory as Platform. Its launcher reads the
+resolved Platform admission and selects this directory only when the approved
+project runtime is enabled. For a separate isolated composition, the owner
+supplies the private snapshot volume. The runtime verifies the manifest and
+blobs before copying them into the isolated project area.
 
 The command journal acknowledges only the original retained intent. A retained
 command does not establish that an application started. Use the original
