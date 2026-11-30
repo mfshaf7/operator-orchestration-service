@@ -20,6 +20,9 @@ export function createPrototypeAuthoringFacade({ authoringService, realizationSe
     list(args) { return authoringService.list(identity(args)); },
     read: args => realizationService.read(identity(args)),
     draft: args => realizationService.draft(identity(args)),
+    captureProjectRuntimeSource: args => realizationService.captureProjectRuntimeSource(identity(args)),
+    withAuthorizedProjectSource: (args, operation) =>
+      realizationService.withAuthorizedProjectSource(identity(args), operation),
     files: args => realizationService.files(identity(args)),
     saveDraft: args => realizationService.saveDraft(identity(args)),
     startSession: args => realizationService.startSession(identity(args)),

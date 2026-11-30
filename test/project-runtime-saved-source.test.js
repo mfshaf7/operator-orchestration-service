@@ -19,6 +19,7 @@ import { createProjectRuntimeCommands } from "../src/project-runtime/source-comm
 import { createProjectRuntime } from "../src/project-runtime/runtime.js";
 import { createDeliveryArtWorkSessionSourceAdapter } from "../src/delivery-art/work-session-cli-adapters.js";
 import { createDeliveryArtSourceExecutorClient, createDeliveryArtSourceExecutorServer } from "../src/delivery-art/source-executor.js";
+import { createPrototypeAuthoringFacade } from "../src/source-authoring/runtime.js";
 import { createOperatorDraftEditor } from "../src/source-authoring/operator-drafts.js";
 import { HttpError } from "../src/errors.js";
 
@@ -570,7 +571,7 @@ test("the acknowledged draft traverses the real source executor and survives a l
   assert.equal(sends, 1);
 });
 
-test("Delivery reuses an admitted Prototype setup and retains original runs across source closure", async t => {
+test("Prototype Run uses its composed source facade and Delivery retains the result across source closure", async t => {
   const f = fixture(t);
   const subject = { kind: "prototype", ref: "prototype-request:one" };
   const binding = { project_ref: "project:site", subject, scope: f.command.scope };
@@ -604,12 +605,15 @@ test("Delivery reuses an admitted Prototype setup and retains original runs acro
   const service = (bindings, operatorId = identity.operatorId) => createProjectRuntime({
     root: f.root, rawBindings: JSON.stringify(bindings),
     operatorBindings: { [identity.callerId]: operatorId },
-    prototype: {
-      read: ({ requestId }) => ({ session_id: selected.source.session_id, request_id: requestId, source_request: {} }),
-      draft: () => draft(selected),
-      captureProjectRuntimeSource: capture(selected),
-      withAuthorizedProjectSource: withLease,
-    },
+    prototype: createPrototypeAuthoringFacade({
+      operatorBindings: { [identity.callerId]: operatorId },
+      realizationService: {
+        read: ({ requestId }) => ({ session_id: selected.source.session_id, request_id: requestId, source_request: {} }),
+        draft: () => draft(selected),
+        captureProjectRuntimeSource: capture(selected),
+        withAuthorizedProjectSource: withLease,
+      },
+    }),
     delivery: {
       read: args => {
         assert.deepEqual(args, { ...deliveryIdentity, operatorId });
@@ -639,6 +643,31 @@ test("Delivery reuses an admitted Prototype setup and retains original runs acro
       readProjectRuntime: async ({ operation_id }) => operations.get(operation_id),
     },
   });
+  const callerSecret = "runtime-test-console";
+  const appFor = projectRuntime => createApp({
+    config: loadConfig({
+      CALLER_ALLOWED_IDS: identity.callerId,
+      CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [identity.callerId]: callerSecret }),
+      OOS_DELIVERY_WORK_SESSION_CALLER_OPERATOR_BINDINGS_JSON: JSON.stringify({ [identity.callerId]: identity.operatorId }),
+    }),
+    platformOperationService: { projectRuntime },
+  });
+  async function request(app, base, suffix, { method = "GET", body, operatorId = identity.operatorId } = {}) {
+    const input = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+    Object.assign(input, {
+      url: base + suffix,
+      method,
+      headers: { "x-oos-caller-id": identity.callerId, "x-oos-caller-secret": callerSecret,
+        "x-oos-operator-id": operatorId, "content-type": "application/json" },
+    });
+    let status;
+    let result;
+    await app(input, {
+      writeHead(code) { status = code; },
+      end(value) { result = JSON.parse(value); },
+    });
+    return { status, result };
+  }
   const runtime = service([binding, second]);
   await assert.rejects(runtime.overview({ ...identity, operatorId: "operator:other" }), { code: "project_runtime_operator_forbidden" });
   assert.deepEqual(await runtime.overview(identity), { project_ref: binding.project_ref, setup: f.command.setup,
@@ -653,7 +682,11 @@ test("Delivery reuses an admitted Prototype setup and retains original runs acro
   currentSetup = readySetup;
   assert.equal(operations.size, 0);
 
-  const first = await runtime.run({ ...identity, command });
+  const prototypeApp = appFor(runtime);
+  const prototypeBase = `/v1/prototype-source-requests/${encodeURIComponent(subject.ref)}/project-runtime`;
+  const firstResponse = await request(prototypeApp, prototypeBase, "/run", { method: "POST", body: command });
+  assert.equal(firstResponse.status, 202, JSON.stringify(firstResponse.result));
+  const first = firstResponse.result;
   assert.equal(first.status, "unknown");
   assert.equal(first.source_digest, command.source_digest);
   const commandKey = { ...identity, commandId: command.command_id };
@@ -671,31 +704,9 @@ test("Delivery reuses an admitted Prototype setup and retains original runs acro
   // Restart with the Platform-reviewed Delivery binding. The private setup
   // and command journal remain in their original directories.
   const delivery = service([executionBinding, second]);
-  const callerSecret = "runtime-test-console";
-  const app = createApp({
-    config: loadConfig({
-      CALLER_ALLOWED_IDS: identity.callerId,
-      CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [identity.callerId]: callerSecret }),
-      OOS_DELIVERY_WORK_SESSION_CALLER_OPERATOR_BINDINGS_JSON: JSON.stringify({ [identity.callerId]: identity.operatorId }),
-    }),
-    platformOperationService: { projectRuntime: delivery },
-  });
-  async function request(suffix, { method = "GET", body, operatorId = identity.operatorId } = {}) {
-    const input = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
-    Object.assign(input, {
-      url: `/v1/delivery-work-items/${workItemId}/work-session/project-runtime${suffix}`,
-      method,
-      headers: { "x-oos-caller-id": identity.callerId, "x-oos-caller-secret": callerSecret,
-        "x-oos-operator-id": operatorId, "content-type": "application/json" },
-    });
-    let status;
-    let result;
-    await app(input, {
-      writeHead(code) { status = code; },
-      end(value) { result = JSON.parse(value); },
-    });
-    return { status, result };
-  }
+  const deliveryApp = appFor(delivery);
+  const deliveryBase = `/v1/delivery-work-items/${workItemId}/work-session/project-runtime`;
+  const readDelivery = (suffix, options) => request(deliveryApp, deliveryBase, suffix, options);
   await assert.rejects(delivery.overview(deliveryIdentity), { code: "project_runtime_setup_mismatch" });
   currentSetup = { ...readySetup, subject: executionBinding.subject };
   coveredWorkItems = ["work-item-43"];
@@ -705,10 +716,10 @@ test("Delivery reuses an admitted Prototype setup and retains original runs acro
   assert.equal(history.revision, 2);
   assert.deepEqual(history.setup, f.command.setup);
   assert.deepEqual(history.records.map(run => run.acknowledgement.command_id), [pending.command_id, command.command_id]);
-  assert.deepEqual(await request(""), { status: 200, result: history });
-  assert.equal((await request("", { operatorId: "operator:b" })).status, 403);
+  assert.deepEqual(await readDelivery(""), { status: 200, result: history });
+  assert.equal((await readDelivery("", { operatorId: "operator:b" })).status, 403);
   const deliveryCommandKey = { ...deliveryIdentity, commandId: command.command_id };
-  const res = await request(`/commands/${encodeURIComponent(command.command_id)}`, { method: "POST", body: {} });
+  const res = await readDelivery(`/commands/${encodeURIComponent(command.command_id)}`, { method: "POST", body: {} });
   assert.equal(res.status, 200);
   const recovered = res.result;
   assert.equal(recovered.status, "ready");
@@ -735,7 +746,7 @@ test("Delivery reuses an admitted Prototype setup and retains original runs acro
     source_revision: deliverySaved.saved.revision, source_digest: deliverySaved.source.change_set_digest };
   await assert.rejects(delivery.run({ ...deliveryIdentity, command: newRun }), { code: "lease_expired" });
   leaseCurrent = true;
-  const dispatch = await request("/run", { method: "POST", body: newRun });
+  const dispatch = await readDelivery("/run", { method: "POST", body: newRun });
   assert.equal(dispatch.status, 202);
   const delivered = dispatch.result;
   assert.equal(operations.size, 2);
