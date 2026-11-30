@@ -157,6 +157,9 @@ export function createSavedProjectRuntimeCommands({
           selection.setup?.configuration_revision !== command.configuration_revision) {
         fail(409, "selection_changed", "Save and review the exact source and setup before running it.");
       }
+      if (selection.setup.recipe_id === "no-runtime") {
+        fail(409, "no_workload", "This project is set up without a running app.");
+      }
       const scopeDigest = scopeIdentity(selection.scope);
       if (held && held.scope_digest !== scopeDigest) fail(409, "scope_changed", "The original command cannot change its project scope.");
       return tx.withLock(`project:${scopeDigest}`, async () => {

@@ -14,6 +14,7 @@ import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { canonicalDigest } from "../src/delivery-art/canonical-json.js";
 import { captureSavedProjectSource } from "../src/project-runtime/saved-source.js";
+import { createSavedProjectRuntimeCommands } from "../src/project-runtime/commands.js";
 import { createProjectRuntimeCommands } from "../src/project-runtime/source-commands.js";
 import { createProjectRuntime } from "../src/project-runtime/runtime.js";
 import { createDeliveryArtWorkSessionSourceAdapter } from "../src/delivery-art/work-session-cli-adapters.js";
@@ -318,6 +319,30 @@ function savedDraft(input, operations) {
     saved: { revision, change_set: changeSet },
   };
 }
+
+test("source-only projects reject Run before retaining a snapshot or command", async t => {
+  const f = fixture(t);
+  const selected = savedDraft(f.command, []);
+  const selection = {
+    ...selected, project_ref: "project:documentation", subject: { kind: "delivery", ref: "work-item-42" },
+    setup: { ...selected.setup, recipe_id: "no-runtime" },
+  };
+  const identity = { callerId: "console", operatorId: "operator:example", commandId: f.command.commandId };
+  const commands = createSavedProjectRuntimeCommands({
+    root: path.join(f.root, "commands"),
+    authority: { resolve: async () => selection, capture: () => assert.fail("Source-only Run must not capture source") },
+    platform: { submit: () => assert.fail("Source-only Run must not reach Platform") },
+  });
+  await assert.rejects(commands.accept({
+    ...identity,
+    request: {
+      command_id: identity.commandId, project_ref: selection.project_ref, expected_revision: 0,
+      source_revision: selection.source.revision, source_digest: selection.source.change_set_digest,
+      configuration_revision: selection.setup.configuration_revision,
+    },
+  }), { code: "project_runtime_no_workload", statusCode: 409 });
+  assert.throws(() => commands.read(identity), { code: "project_runtime_command_not_found", statusCode: 404 });
+});
 
 test("snapshots pinned Git bytes with the exact saved overlay, a large asset, and only admitted dependencies", async t => {
   const f = fixture(t);
