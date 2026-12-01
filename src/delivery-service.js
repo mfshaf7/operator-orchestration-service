@@ -1705,6 +1705,7 @@ export function createDeliveryService({
           ? await readCompletedChildReviewLinks({
             context: result.continuationContext, deliveryId: projection.delivery_id,
             store: workSessionStore, resolveArtifact: resolveDeliveryArtArtifact,
+            listReferences: openProjectClient.listFinalizedDeliveryReviewReferences,
           }) : null;
         // Local custody answers this even when the source executor is offline or the item has no repository.
         return {
@@ -2871,6 +2872,7 @@ export function createDeliveryService({
       nfrCategory,
       ownerRepo,
       percentComplete,
+      piPreparation,
       piObjectiveType,
       piObjectiveReviewOutcome,
       plannedBusinessValue,
@@ -2921,6 +2923,7 @@ export function createDeliveryService({
           nfrCategory,
           ownerRepo,
           percentComplete,
+          ...(piPreparation ? { piPreparation } : {}),
           piObjectiveType,
           piObjectiveReviewOutcome,
           plannedBusinessValue,

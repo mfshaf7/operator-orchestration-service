@@ -31,7 +31,7 @@ function command(overrides = {}) {
       type: "apply_closeout",
       payload: {
         evidence: {
-          changed_surfaces: "- Delivery closeout API.",
+          changed_surfaces: "- The Delivery closeout API records the result and keeps its evidence available in history.",
           completion_summary: "Delivery work is complete.",
           demo_evidence: "System demo receipt.",
           demo_outcome: "reviewed",
@@ -206,6 +206,23 @@ test("Delivery closeout projects normalized readiness and exact next action", as
   assert.equal(projection.readiness.ready_for_closeout, true);
   assert.equal(projection.next_action.code, "prepare_delivery_closeout");
   assert.match(projection.readiness.readiness_ref, /#closeout-readiness@/);
+});
+
+test("invalid completion evidence is rejected before closeout acceptance or application", async () => {
+  const target = harness();
+  const input = command();
+  input.operation.payload.evidence.residual_follow_up = "Confirm the handoff in the next review.";
+
+  await assert.rejects(
+    target.service.applyCommand({
+      callerId: "governance-operations-console",
+      command: input,
+      deliveryId: input.delivery_id,
+    }),
+    error => error.code === "completion_evidence_invalid" && /Residual Follow-Up/.test(error.message),
+  );
+  assert.deepEqual(target.activities, []);
+  assert.equal(target.calls.some(call => call.operation === "close"), false);
 });
 
 test("guided closeout prepares only its own pending evidence steps and retains raw canonical readiness", async () => {

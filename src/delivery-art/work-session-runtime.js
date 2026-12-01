@@ -376,6 +376,7 @@ export function createDeliveryArtWorkSessionRuntime({
     sourceAdapter: sourceExecutor.lifecycleSource,
   });
   const artifactAdapter = {
+    findFinalizedReviewPacket: artifactService.findFinalizedReviewPacket,
     async currentArchitecture(deliveryId) {
       try {
         return (await artifactService.currentArchitecturePacket({ deliveryId })).artifact;

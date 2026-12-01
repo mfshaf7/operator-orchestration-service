@@ -1,4 +1,5 @@
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
+import { buildCompletionSections, validateCompletionSections } from "../completion-evidence.js";
 import { parseDeliveryId } from "../delivery-model.js";
 import { HttpError, OpenProjectError } from "../errors.js";
 import {
@@ -514,6 +515,23 @@ export function createDeliveryCloseoutService({
       );
     }
 
+    const evidence = command.operation.payload.evidence;
+    const completionSections = buildCompletionSections({
+      changedSurfaces: evidence.changed_surfaces,
+      completionSummary: evidence.completion_summary,
+      residualFollowUp: evidence.residual_follow_up,
+      testResultEvidence: evidence.test_result_evidence,
+      validationEvidence: evidence.validation_evidence,
+    });
+    const { issues } = validateCompletionSections(completionSections);
+    if (issues.length) {
+      throw new DeliveryCloseoutServiceError(
+        "completion_evidence_invalid",
+        `Review the completion evidence: ${issues.join("; ")}`,
+        { statusCode: 422 },
+      );
+    }
+
     const impact = structuredClone(command.operation.payload.impact);
     if (impact.kind === "existing_product_change") {
       if (typeof registryReader !== "function") throw new DeliveryCloseoutServiceError(
@@ -588,7 +606,6 @@ export function createDeliveryCloseoutService({
         ).toResponse(),
       };
     } else {
-      const evidence = command.operation.payload.evidence;
       try {
         const closeout = await deliveryService.closeDeliveryInitiative({
           actionItems: evidence.inspect_action_items,

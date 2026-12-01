@@ -4119,6 +4119,24 @@ function deliveryBlockerRecordActive(blockerValues) {
     return reference;
   }
 
+  async function listFinalizedDeliveryReviewReferences({ recordId }) {
+    const payload = await getWorkPackagePayload(recordId);
+    if (payload.id !== recordId || workPackageTypeName(payload) !== "Epic") {
+      throw new OpenProjectError("validation_failure", "A Delivery Epic is required to read reviewed proof.", 422,
+        "delivery_art_reference_target_invalid");
+    }
+    const references = new Map();
+    for (const entry of deliveryArtReferenceEntries(payload.description?.raw).reverse()) {
+      const uri = entry["artifact ref"];
+      const digest = entry["artifact digest"];
+      if (entry["artifact type"] !== "art_review_packet" || entry["artifact status"] !== "finalized" ||
+          !/^sha256:[a-f0-9]{64}$/.test(digest ?? "") ||
+          uri !== `wgcf://artifacts/delivery-art/sha256/${digest.slice(7)}`) continue;
+      references.set(digest, { uri, digest });
+    }
+    return [...references.values()];
+  }
+
   async function createWorkPackageRelation({ description, fromRecordId, lag, toRecordId }) {
     let response;
     const payload = {
@@ -6181,6 +6199,7 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
   return {
     captureDeliveryArtScope,
     currentDeliveryArtReference,
+    listFinalizedDeliveryReviewReferences,
     projectDeliveryArtReference,
     async checkProjectReachability() {
       let response;
@@ -9916,6 +9935,7 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       nfrCategory,
       ownerRepo,
       percentComplete,
+      piPreparation,
       piObjectiveType,
       piObjectiveReviewOutcome,
       plannedBusinessValue,
@@ -9979,6 +9999,12 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
         readCustomFieldValueFromSchemaEntry(currentPayload, customFieldMap.get("Iteration")),
       );
       const currentTypeName = workPackageTypeName(currentPayload);
+      if (piPreparation && (currentTypeName !== "PI Objective" ||
+          ["done", "retired"].includes(currentStatus.toLowerCase()) ||
+          currentPayload.updatedAt !== piPreparation.expected_updated_at)) {
+        throw new OpenProjectError("update_conflict", "The open PI Objective changed during preparation. Read it again.",
+          409, "delivery_pi_preparation_stale");
+      }
       if (requireUnstartedRepositoryCorrection &&
           (currentTypeName.toLowerCase() !== "user story" || !["new", "ready"].includes(currentStatus.toLowerCase()))) {
         throw new OpenProjectError(
@@ -9998,6 +10024,14 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       };
       const changesApplied = {};
       let descriptionRaw = currentDescription;
+      if (piPreparation) {
+        for (const [heading, value] of [
+          ["Outcome", piPreparation.outcome], ["Why This PI", piPreparation.why_this_pi],
+          ["Success Signal", piPreparation.success_signal],
+        ]) {
+          descriptionRaw = replaceOrAppendMarkdownSection(descriptionRaw, heading, value.trim());
+        }
+      }
       let subjectValue =
         normalizeStringValue(subject) ?? normalizeStringValue(currentPayload.subject);
 
@@ -12278,6 +12312,31 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
         const choices = entry ? await buildCustomOptionLinkMap({ baseUrl: config.baseUrl, executeRequest: executeRequestWithRetry,
           fieldId: entry.fieldId, formPayload, requestHeaders }) : new Map();
         continuationContext.target_item.pi_objective_review_outcome_options = [...new Set([...choices.values()].map(value => value.title))];
+        if (includeRecordedCompletion && !["done", "retired"].includes(targetNode.status)) {
+          const payload = state.workPackagesById.get(recordId);
+          const fields = buildCustomFieldSchemaMap(formPayload);
+          const sections = readMarkdownSections(payload.description?.raw ?? "");
+          const { principals } = await this.listDeliveryProjectAssignablePrincipals();
+          const loginFor = (role, fallback) => {
+            const href = payload._links?.[role]?.href;
+            return (href && principals.find(person => person.href === href)?.login) || fallback || "";
+          };
+          continuationContext.pi_objective_preparation = {
+            updated_at: payload.updatedAt,
+            owner_repo: normalizeStringValue(readDeliveryFieldValue(payload, fields, "Owner Repo")) ?? "",
+            delivery_team: normalizeStringValue(readDeliveryFieldValue(payload, fields, "Delivery Team")) ?? "",
+            acceptance_criteria: normalizeStringValue(readDeliveryFieldValue(payload, fields, "Acceptance Criteria")) ?? "",
+            definition_of_ready: normalizeStringValue(readDeliveryFieldValue(payload, fields, "Definition of Ready")) ?? "",
+            definition_of_done: normalizeStringValue(readDeliveryFieldValue(payload, fields, "Definition of Done")) ?? "",
+            assignee_login: loginFor("assignee", workPackageAssigneeLogin(payload)),
+            responsible_login: loginFor("responsible", workPackageResponsibleLogin(payload)),
+            outcome: sections.get("Outcome") ?? "",
+            why_this_pi: sections.get("Why This PI") ?? "",
+            success_signal: sections.get("Success Signal") ?? "",
+            people: principals.filter(person => person.login)
+              .map(person => ({ login: person.login, label: person.name ?? person.login })),
+          };
+        }
       }
       return {
         continuationContext,
@@ -12708,6 +12767,23 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       testResultEvidence,
       validationEvidence,
     }) {
+      const completionSections = buildCompletionSections({
+        changedSurfaces,
+        completionSummary,
+        residualFollowUp,
+        testResultArtifact: null,
+        testResultEvidence,
+        validationEvidence,
+      });
+      const completionSectionState = validateCompletionSections(completionSections);
+      if (completionSectionState.issues.length > 0) {
+        throw new OpenProjectError(
+          "validation_failure",
+          `Completion evidence does not meet the ART closeout standard: ${completionSectionState.issues.join("; ")}`,
+          422,
+          "completion_evidence_invalid",
+        );
+      }
       const systemDemoResult = await this.recordDeliverySystemDemo({
         demoDate,
         demoEvidence,
@@ -12741,23 +12817,6 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       }
 
       const currentDescription = currentPayload?.description?.raw ?? "";
-      const completionSections = buildCompletionSections({
-        changedSurfaces,
-        completionSummary,
-        residualFollowUp,
-        testResultArtifact: null,
-        testResultEvidence,
-        validationEvidence,
-      });
-      const completionSectionState = validateCompletionSections(completionSections);
-      if (completionSectionState.issues.length > 0) {
-        throw new OpenProjectError(
-          "validation_failure",
-          `Completion evidence does not meet the ART closeout standard: ${completionSectionState.issues.join("; ")}`,
-          422,
-          "completion_evidence_invalid",
-        );
-      }
 
       let descriptionRaw = currentDescription;
       for (const heading of [

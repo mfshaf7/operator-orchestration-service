@@ -4767,9 +4767,26 @@ async function handleDeliveryWorkItemUpdate({
   assertObject(body.input, "input");
 
   const input = parseDeliveryWorkItemUpdateInput(body.input);
+  const preparation = body.input.pi_preparation;
+  if (preparation !== undefined) {
+    assertCallerIdentityBound(caller, "PI Objective preparation");
+    deliveryWorkSessionOperatorId(request, config, caller);
+    assertObject(preparation, "input.pi_preparation");
+    const fields = ["expected_updated_at", "outcome", "why_this_pi", "success_signal"];
+    const permitted = ["pi_preparation", "owner_repo", "delivery_team", "assignee_login", "responsible_login",
+      "acceptance_criteria", "definition_of_ready", "definition_of_done"];
+    if (Object.keys(body.input).some(key => !permitted.includes(key)) ||
+        Object.keys(preparation).length !== fields.length ||
+        fields.some(key => typeof preparation[key] !== "string" || !preparation[key].trim() || preparation[key].length > 4000) ||
+        !Number.isFinite(Date.parse(preparation.expected_updated_at)) ||
+        fields.slice(1).some(key => /^\s*#{1,6}\s/m.test(preparation[key]))) {
+      throw new HttpError(400, "delivery_pi_preparation_invalid", "Review the objective preparation fields and use plain paragraphs for its narrative.");
+    }
+  }
 
   const record = await deliveryService.updateDeliveryWorkItem({
     ...input,
+    ...(preparation ? { piPreparation: preparation } : {}),
     callerId: caller.id,
     correlationId: createCorrelationId(request),
     workItemId,

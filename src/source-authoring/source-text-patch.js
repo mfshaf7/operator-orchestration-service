@@ -5,13 +5,35 @@ export const MAX_PATCH_TEXT_BYTES = 16 * 1024;
 const digest = bytes => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 const validText = text => typeof text === "string" && text.isWellFormed() && !text.includes("\0");
 
+function patchSections({ patch, content }) {
+  return [
+    { offset_utf16: patch.offset_utf16, before: patch.before, content },
+    ...(patch.additional ?? []),
+  ];
+}
+
+export function sourcePatchBytes(operation) {
+  return patchSections(operation).reduce((bytes, section) =>
+    bytes + Buffer.byteLength(section.before) + Buffer.byteLength(section.content), 0);
+}
+
 export function validSourcePatch(operation) {
   const patch = operation.patch;
-  return operation.action === "patch" && patch && Object.keys(patch).length === 2 &&
-    Number.isSafeInteger(patch.offset_utf16) && patch.offset_utf16 >= 0 && patch.offset_utf16 <= MAX_PATCH_FILE_BYTES &&
-    validText(patch.before) && validText(operation.content) && patch.before !== operation.content &&
-    Buffer.byteLength(patch.before) <= MAX_PATCH_TEXT_BYTES &&
-    Buffer.byteLength(operation.content) <= MAX_PATCH_TEXT_BYTES;
+  if (operation.action !== "patch" || !patch || typeof patch !== "object" || Array.isArray(patch) ||
+      Object.keys(patch).some(key => !["offset_utf16", "before", "additional"].includes(key))) return false;
+  const additional = patch.additional;
+  if (Object.hasOwn(patch, "additional") && (!Array.isArray(additional) || !additional.length || additional.length > 15 ||
+      additional.some(section => !section || Object.keys(section).length !== 3))) return false;
+  let end = 0;
+  let previous = -1;
+  return patchSections(operation).every(({ offset_utf16: offset, before, content }) => {
+    if (!Number.isSafeInteger(offset) || offset < end || offset <= previous || offset > MAX_PATCH_FILE_BYTES ||
+        !validText(before) || !validText(content) || before === content ||
+        Buffer.byteLength(before) > MAX_PATCH_TEXT_BYTES || Buffer.byteLength(content) > MAX_PATCH_TEXT_BYTES) return false;
+    previous = offset;
+    end = offset + before.length;
+    return true;
+  });
 }
 
 function patchError(code, message) {
@@ -33,12 +55,18 @@ function decode(bytes) {
 export function applySourcePatch(bytes, operation) {
   if (!validSourcePatch(operation)) throw patchError("patch_limit", "Use a bounded text replacement for the selected section.");
   const original = decode(bytes);
-  const { offset_utf16: offset, before } = operation.patch;
-  if (digest(bytes) !== operation.expected_digest || offset + before.length > original.length ||
-      original.slice(offset, offset + before.length) !== before) {
+  const sections = patchSections(operation);
+  if (digest(bytes) !== operation.expected_digest || sections.some(({ offset_utf16: offset, before }) =>
+    offset + before.length > original.length || original.slice(offset, offset + before.length) !== before)) {
     throw patchError("source_drift", "The section no longer matches the approved source file.");
   }
-  const replacement = original.slice(0, offset) + operation.content + original.slice(offset + before.length);
+  let end = 0;
+  const parts = sections.map(({ offset_utf16: offset, before, content }) => {
+    const preceding = original.slice(end, offset);
+    end = offset + before.length;
+    return preceding + content;
+  });
+  const replacement = parts.join("") + original.slice(end);
   if (!validText(replacement) || Buffer.byteLength(replacement) > MAX_PATCH_FILE_BYTES) {
     throw patchError("patch_limit", "The edited file exceeds the section editor limit.");
   }

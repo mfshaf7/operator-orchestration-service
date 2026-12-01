@@ -108,15 +108,11 @@ export async function readClosedWorkReview({ receipt, deliveryId, workItemId, re
       candidate.delivery_id === deliveryId && candidate.custody?.state === "durable" &&
       candidate.operator?.id === receipt.closed_by && candidate.covered_work_item_ids.includes(workItemId));
   if (!packet) return { review: null, unavailable: resolved.some(result => result.status === "rejected") };
-  const urls = packet.landing_unit?.evidence_kind === "merged_pr"
-    ? [...landingUnitSourceEvidence(packet).prUrls, packet.landing_unit.pr_url]
-      .filter(url => typeof url === "string" && /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/pull\/[1-9][0-9]*\/?$/i.test(url))
-      .map(url => url.replace(/\/$/, "")) : [];
   return {
     review: {
       covered_work_item_ids: packet.covered_work_item_ids.filter(id =>
         receipt.protected_evidence_refs.includes(`openproject://work_packages/${id.slice("work-item-".length)}`)),
-      pull_request_urls: [...new Set(urls)],
+      pull_request_urls: reviewedPullRequestUrls(packet),
       verification_recorded: packet.readiness?.level === "operating-ready",
       passed_checks: [...new Set([
         ...(packet.evidence?.tests ?? []), ...(packet.evidence?.validations ?? []),
@@ -128,7 +124,33 @@ export async function readClosedWorkReview({ receipt, deliveryId, workItemId, re
   };
 }
 
-export async function readCompletedChildReviewLinks({ context, deliveryId, store, resolveArtifact }) {
+function reviewedPullRequestUrls(packet) {
+  return packet.landing_unit?.evidence_kind === "merged_pr"
+    ? [...new Set([...landingUnitSourceEvidence(packet).prUrls, packet.landing_unit.pr_url]
+      .filter(url => typeof url === "string" && /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/pull\/[1-9][0-9]*\/?$/i.test(url))
+      .map(url => url.replace(/\/$/, "")))] : [];
+}
+
+export async function scanFinalizedDeliveryReviews({ deliveryId, listReferences, resolveArtifact, visit }) {
+  const references = await listReferences({ recordId: Number(deliveryId.slice("delivery-".length)) });
+  let unavailable = false;
+  for (let index = 0; index < Math.min(references.length, 64); index += 4) {
+    const batch = references.slice(index, index + 4);
+    const results = await Promise.allSettled(batch.map(reference => resolveArtifact({ reference })));
+    for (const [offset, result] of results.entries()) {
+      if (result.status === "rejected") { unavailable = true; continue; }
+      const { artifact } = result.value;
+      const reference = batch[offset];
+      if (artifact?.artifact_type === "art_review_packet" && artifact.status === "finalized" &&
+          artifact.readiness?.level === "operating-ready" && artifact.delivery_id === deliveryId &&
+          artifact.custody?.uri === reference.uri && artifact.integrity?.content_digest === reference.digest &&
+          visit(artifact)) return { unavailable };
+    }
+  }
+  return { unavailable: unavailable || references.length > 64 };
+}
+
+export async function readCompletedChildReviewLinks({ context, deliveryId, store, resolveArtifact, listReferences }) {
   const children = (context.previously_completed_related_items ?? [])
     .filter(({ item, relation }) => relation === "completed_child" &&
       item?.parent_id === context.target_item.id && item.status === "done" &&
@@ -137,8 +159,18 @@ export async function readCompletedChildReviewLinks({ context, deliveryId, store
   const packets = new Map();
 
   const links = new Map();
-  let covered = 0;
-  let unavailable = 0;
+  const covered = new Set();
+  const unavailable = new Set();
+  function add(child, urls) {
+    if (!urls.length) return;
+    covered.add(child.id);
+    unavailable.delete(child.id);
+    for (const url of urls) {
+      const items = links.get(url) ?? [];
+      if (!items.some(item => item.id === child.id)) items.push({ id: child.id, subject: child.subject });
+      links.set(url, items);
+    }
+  }
   // Limit concurrent registry reads, and reuse packets shared by several children.
   if (store && resolveArtifact) {
     for (let index = 0; index < children.length; index += 4) {
@@ -150,26 +182,32 @@ export async function readCompletedChildReviewLinks({ context, deliveryId, store
         });
       }));
       for (const [offset, result] of results.entries()) {
+        const child = batch[offset].item;
         if (result.status === "rejected" || result.value.unavailable) {
-          unavailable += 1;
+          unavailable.add(child.id);
           continue;
         }
-        const urls = result.value.review?.pull_request_urls ?? [];
-        if (urls.length === 0) continue;
-        covered += 1;
-        const child = batch[offset].item;
-        for (const url of urls) {
-          const items = links.get(url) ?? [];
-          items.push({ id: child.id, subject: child.subject });
-          links.set(url, items);
-        }
+        add(child, result.value.review?.pull_request_urls ?? []);
       }
     }
-  } else unavailable = children.length;
+  } else for (const { item } of children) unavailable.add(item.id);
+  if (covered.size < children.length && listReferences && resolveArtifact) {
+    const result = await scanFinalizedDeliveryReviews({ deliveryId, listReferences, resolveArtifact, visit(packet) {
+      for (const { item } of children) {
+        if (!covered.has(item.id) && packet.covered_work_item_ids.includes(`work-item-${item.id}`)) {
+          add(item, reviewedPullRequestUrls(packet));
+        }
+      }
+      return covered.size === children.length;
+    } }).catch(() => ({ unavailable: true }));
+    if (result.unavailable) for (const { item } of children) {
+      if (!covered.has(item.id)) unavailable.add(item.id);
+    }
+  }
   return {
     completed_child_count: children.length,
-    matched_child_count: covered,
-    unavailable_child_count: unavailable,
+    matched_child_count: covered.size,
+    unavailable_child_count: unavailable.size,
     links: Array.from(links, ([url, work_items]) => ({ url, work_items })),
   };
 }
