@@ -16496,6 +16496,69 @@ test("native integer updates reject partial parsing before any work-package muta
   }
 });
 
+test("PI preparation patches an open objective from its current writable form revision", async () => {
+  const updatedAt = "2026-12-01T00:00:00.000Z";
+  const record = {
+    id: 56,
+    lockVersion: 4,
+    updatedAt,
+    customField14: "PI-2026-04",
+    customField32: "PI-2026-04 / Iteration 1",
+    subject: "Keep approved source visible",
+    description: { raw: "## Existing note\n\nKeep this note." },
+    _links: { type: { title: "PI Objective" }, status: { title: "new" } },
+  };
+  const piPreparation = {
+    expected_updated_at: updatedAt,
+    outcome: "Show the exact reviewed source.",
+    why_this_pi: "Keep resumption safe.",
+    success_signal: "The same approved commit reopens.",
+  };
+  const scenarios = [
+    { current: record, canWrite: true },
+    { current: { ...record, updatedAt: "2026-12-01T00:00:01.000Z" }, canWrite: false },
+    { current: { ...record, _links: { ...record._links, status: { title: "done" } } }, canWrite: false },
+  ];
+
+  for (const { current, canWrite } of scenarios) {
+    const patches = [];
+    const client = createOpenProjectClient({
+      config,
+      fetchImpl: async (url, options) => {
+        const path = new URL(url).pathname;
+        let payload = current;
+        if (path.endsWith("/form")) {
+          payload = { _embedded: { schema: {
+            description: { type: "Formattable", writable: true },
+            customField14: { location: "payload", name: "Target PI", type: "String", writable: true },
+            customField32: { location: "payload", name: "Iteration", type: "String", writable: true },
+          } } };
+        } else if (options.method === "PATCH") {
+          const patch = JSON.parse(options.body);
+          patches.push(patch);
+          payload = { ...current, ...patch, lockVersion: 5 };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
+      },
+    });
+    const prepare = () => client.updateDeliveryWorkItem({ recordId: 56, piPreparation });
+
+    if (!canWrite) {
+      await assert.rejects(prepare, (error) => error.details === "delivery_pi_preparation_stale");
+      assert.deepEqual(patches, []);
+      continue;
+    }
+    await prepare();
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].lockVersion, 4);
+    const raw = patches[0].description.raw;
+    assert.match(raw, /## Existing note\n\nKeep this note\./);
+    assert.match(raw, /## Outcome\n\nShow the exact reviewed source\./);
+    assert.match(raw, /## Why This PI\n\nKeep resumption safe\./);
+    assert.match(raw, /## Success Signal\n\nThe same approved commit reopens\./);
+  }
+});
+
 test("native Refinement leaves PI objective business value out of writable preparation", async () => {
  for(const [type,value] of [["Integer",8],["Float",1.5]]) {
   const root={id:56,lockVersion:1,subject:"Architecture work",customField90:value,_links:{type:{title:"Epic"},status:{title:"new"}}};
