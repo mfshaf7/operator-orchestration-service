@@ -29,7 +29,7 @@ import {
   DeliveryArtReviewEvidenceError,
   projectDeliveryArtReviewEvidence,
 } from "./review-evidence.js";
-import { preflightReviewPacketCompletionPayloads } from "./review-packet-completion.js";
+import { preflightReviewPacketCompletionPayloads, scanFinalizedDeliveryReviews } from "./review-packet-completion.js";
 
 const ARCHITECTURE_PACKET_TYPE = "delivery_art_architecture_packet";
 const WORK_START_TYPE = "delivery_art_work_start_record";
@@ -1917,6 +1917,19 @@ export function createDeliveryArtArtifactService({
     };
   }
 
+  async function findFinalizedReviewPacket({ deliveryId, matches }) {
+    let packet = null;
+    const result = await scanFinalizedDeliveryReviews({
+      deliveryId, resolveArtifact, listReferences: openProjectClient.listFinalizedDeliveryReviewReferences,
+      visit(artifact) {
+        if (!matches(artifact)) return false;
+        packet = artifact;
+        return true;
+      },
+    });
+    return { packet, ...result };
+  }
+
   async function currentArchitecturePacket({ deliveryId }) {
     const recordId = deliveryRecordId(deliveryId);
     if (!recordId) {
@@ -2015,6 +2028,7 @@ export function createDeliveryArtArtifactService({
       prepareReviewPacketFinalization,
     ),
     projectReviewEvidence,
+    findFinalizedReviewPacket,
     resolveArtifact,
     resolveDependencies,
     validateArtifact,

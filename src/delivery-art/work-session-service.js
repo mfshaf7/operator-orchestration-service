@@ -123,9 +123,10 @@ function normalizeCommand(action, value) {
     const recovery = value.recovery;
     const unmerged = recovery.mode === "archive-unmerged";
     const evidenceBearing = recovery.mode === "archive-merged-evidence";
+    const resumeReviewedSource = recovery.mode === "resume-reviewed-source";
     const expectedFields = unmerged
       ? ["session_id", "session_revision", "reason", "mode", "pull_request", "source"]
-      : evidenceBearing
+      : evidenceBearing || resumeReviewedSource
         ? ["session_id", "session_revision", "reason", "mode", "pull_request"]
         : ["session_id", "session_revision", "reason", "pull_request"];
     if (
@@ -162,7 +163,8 @@ function normalizeCommand(action, value) {
           ["url", "head_commit", "merge_commit"].sort().join() ||
         !/^https:\/\//.test(recovery.pull_request.url ?? "") ||
         !/^[0-9a-f]{40}$/.test(recovery.pull_request.head_commit ?? "") ||
-        !/^[0-9a-f]{40}$/.test(recovery.pull_request.merge_commit ?? "")
+        (resumeReviewedSource ? recovery.pull_request.merge_commit !== null :
+          !/^[0-9a-f]{40}$/.test(recovery.pull_request.merge_commit ?? ""))
       ) {
         throw new DeliveryArtWorkSessionServiceError(
           "delivery_art_work_session_command_invalid",

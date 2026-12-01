@@ -65,6 +65,18 @@ function sameArtifactReference(left, right) {
   );
 }
 
+function finalizedReviewMatchesLandedSession(packet, session, pr) {
+  const unit = packet.landing_unit;
+  const repo = unit?.repos?.length === 1 ? unit.repos[0] : null;
+  return unit?.evidence_kind === "merged_pr" && unit.decision === session.landing_unit.decision &&
+    unit.rollback_boundary === session.landing_unit.rollback_boundary &&
+    packet.operator?.id === session.operator.id &&
+    canonicalStringify([...packet.covered_work_item_ids].sort()) === canonicalStringify([...session.covered_work_item_ids].sort()) &&
+    repo?.repo_name === session.owner_repo && repo.branch === session.landing_unit.branch &&
+    repo.base_ref === session.landing_unit.base_ref && repo.pr_url === pr.url &&
+    repo.head_commit === pr.head_commit && repo.merge_commit === pr.merge_commit;
+}
+
 function preservedMergeReadyReviewPacketProof({ packet, pullRequest, session }) {
   if (
     packet?.artifact_type !== "art_review_packet" ||
@@ -398,6 +410,7 @@ export function architectureLandingUnitDecisionFingerprint({
   architecture,
   coveredWorkItemIds,
   landingUnitId,
+  includeVerification = true,
 }) {
   const covered = new Set(coveredWorkItemIds);
   const landingUnit = (architecture?.architecture?.landing_units ?? [])
@@ -455,7 +468,7 @@ export function architectureLandingUnitDecisionFingerprint({
         .filter((entry) => entry?.owner_repo === landingUnit.owner_repo)
         .map((entry) => structuredClone(entry))
         .sort(byId("owner_repo")),
-    conformance_plan: {
+    ...(includeVerification ? { conformance_plan: {
       required: architecture.conformance_plan?.required === true,
       cases,
       work_item_dimension_applicability:
@@ -463,9 +476,26 @@ export function architectureLandingUnitDecisionFingerprint({
           .filter((entry) => covered.has(entry?.work_item_id))
           .map((entry) => structuredClone(entry))
           .sort(byId("work_item_id")),
-    },
+    } } : {}),
     decision_status: architecture.decision?.status ?? null,
   });
+}
+
+function reviewedOpenSourceCanResume(session, bound, current, source) {
+  const pullRequest = source?.pull_request;
+  if (pullRequest?.state !== "open" || pullRequest.review?.approved !== true ||
+      pullRequest.review.reviewed_head_commit !== pullRequest.head_commit ||
+      pullRequest.base_ref !== session.landing_unit.base_ref.replace(/^origin\//, "") ||
+      !/^[0-9a-f]{40}$/.test(pullRequest.head_commit ?? "") ||
+      source.remote_branch_head !== pullRequest.head_commit || source.worktree_present !== true ||
+      source.worktree_head !== pullRequest.head_commit || source.local_branch_head !== pullRequest.head_commit ||
+      source.changed_files?.length !== 0) return false;
+  const scope = { coveredWorkItemIds: session.covered_work_item_ids };
+  if ([bound, current].some(architecture => architectureLandingUnitId({ ...scope, architecture }) !== session.landing_unit_id)) return false;
+  const fingerprint = architecture => architectureLandingUnitDecisionFingerprint({
+    ...scope, architecture, landingUnitId: session.landing_unit_id, includeVerification: false,
+  });
+  return fingerprint(bound) === fingerprint(current);
 }
 
 export function compatibleWorkSessionArchitecture(session, bound, current) {
@@ -1029,6 +1059,7 @@ export function createDeliveryArtWorkSessionController({
       mode: "superseded",
       pristine_proof: proof,
       reconstructable: workSessionCanReconstruct(proof),
+      reviewed_source_resumable: reviewedOpenSourceCanResume(session, bound, current, proof.source),
     };
   }
 
@@ -1037,7 +1068,7 @@ export function createDeliveryArtWorkSessionController({
     return binding.mode === "superseded" ? binding : null;
   }
 
-  async function refreshCompatibleArchitecture(session, binding) {
+  async function refreshCompatibleArchitecture(session, binding, beforeRefresh = null) {
     if (binding.mode !== "compatible-refresh") return session;
     const workStart = await authorWorkStart(session, binding.artifact);
     const confirmedCurrent = await artifactAdapter.currentArchitecture(
@@ -1053,6 +1084,7 @@ export function createDeliveryArtWorkSessionController({
       );
     }
 
+    if (beforeRefresh) await beforeRefresh();
     store.writeArtifact(
       session,
       session.architecture.artifact_file,
@@ -1986,9 +2018,11 @@ export function createDeliveryArtWorkSessionController({
       landingUnitId: session.landing_unit_id,
     });
     if (supersession) {
+      const pullRequest = supersession.pristine_proof.source?.pull_request;
+      const reviewedMerge = pullRequest?.state === "merged" && typeof artifactAdapter.findFinalizedReviewPacket === "function";
       return resultEnvelope({
         architectureSupersession: supersessionProjection(supersession),
-        context: current,
+        context: { ...current, pull_request: pullRequest },
         nextAction: supersession.reconstructable
           ? {
               code: "architecture-reconstruction-required",
@@ -1997,7 +2031,17 @@ export function createDeliveryArtWorkSessionController({
                 "The work session is pristine but bound to a superseded architecture packet.",
               authority: "operator",
             }
-          : {
+          : supersession.reviewed_source_resumable
+            ? {
+              code: "architecture-reviewed-source-refresh-required",
+              reason: "The reviewed source is unchanged. Apply the new verification plan to this same pull request.",
+              authority: "operator-orchestration-service",
+            } : reviewedMerge
+            ? {
+              code: "architecture-reviewed-closeout-required",
+              reason: "The original pull request is merged. Finish using its finalized review and the original work scope.",
+              authority: "operator-orchestration-service",
+            } : {
               code: "architecture-recovery-required",
               command: `npm run art -- item continuation ${workItemId}`,
               reason:
@@ -2764,7 +2808,8 @@ export function createDeliveryArtWorkSessionController({
       const prior = store.readRecoveryReceiptBySessionId(recovery.session_id);
       const unmerged = recovery.mode === "archive-unmerged";
       const evidenceBearing = recovery.mode === "archive-merged-evidence";
-      if (recovery.mode && !unmerged && !evidenceBearing) {
+      const resumeReviewedSource = recovery.mode === "resume-reviewed-source";
+      if (recovery.mode && !unmerged && !evidenceBearing && !resumeReviewedSource) {
         throw new DeliveryArtWorkSessionError(
           "delivery_art_work_session_recovery_mode_invalid",
           "Recovery mode is not supported.",
@@ -2825,6 +2870,41 @@ export function createDeliveryArtWorkSessionController({
           );
         }
         const projected = await statusForSession(session, workItemId, context);
+        if (resumeReviewedSource) {
+          const supersession = await architectureSupersession(session);
+          const pr = supersession?.pristine_proof.source?.pull_request;
+          const scope = await coveredContexts(session, workItemId, context);
+          if (projected.next_action.code !== "architecture-reviewed-source-refresh-required" ||
+              !supersession?.reviewed_source_resumable ||
+              canonicalStringify({ url: pr.url, head_commit: pr.head_commit, merge_commit: null }) !== canonicalStringify(recovery.pull_request) ||
+              scope.some(entry => entry.delivery_id !== session.delivery_id ||
+                targetItem(entry)?.owner_repo !== session.owner_repo || CLOSED_ART_STATES.has(String(targetItem(entry)?.status).toLowerCase()))) {
+            throw new DeliveryArtWorkSessionError(
+              "delivery_art_work_session_recovery_source_mismatch",
+              "The reviewed pull request, source workspace, or covered work changed. Read the current session before continuing.",
+            );
+          }
+          const records = [
+            session.architecture.artifact_file, session.artifacts.work_start_file,
+            session.artifacts.evidence_file, session.artifacts.review_packet_file, session.artifacts.readiness_receipt_file,
+          ].map(file => ({ file, value: store.readArtifact(session, file) }));
+          const refreshed = await refreshCompatibleArchitecture(session,
+            { mode: "compatible-refresh", artifact: supersession.current_artifact }, async () => {
+              const source = await sourceAdapter.inspectPristineSession(session);
+              if (!reviewedOpenSourceCanResume(session, supersession.artifact, supersession.current_artifact, source) ||
+                  source.pull_request.head_commit !== recovery.pull_request.head_commit ||
+                  source.pull_request.url !== recovery.pull_request.url) {
+                throw new DeliveryArtWorkSessionError("delivery_art_work_session_recovery_source_mismatch",
+                  "The reviewed source changed while preparing the verification plan.");
+              }
+              const archive = `artifacts/reviewed-source-refresh-${supersession.bound_architecture.digest.slice(7)}.json`;
+              if (!store.readArtifact(session, archive)) {
+                store.writeArtifact(session, archive, { pull_request: recovery.pull_request, reason: recovery.reason, records });
+              }
+              store.writeArtifact(session, session.artifacts.evidence_file, evidenceTemplate(session));
+            });
+          return statusForSession(refreshed, workItemId, context);
+        }
         const operatingEvidenceReplacement = evidenceBearing &&
           (
             (
@@ -2839,7 +2919,7 @@ export function createDeliveryArtWorkSessionController({
           projected.facts?.pull_request === "merged" &&
           projected.facts?.review_packet === "merge-ready";
         if (
-          projected.next_action?.code !== "architecture-recovery-required" &&
+          !["architecture-recovery-required", "architecture-reviewed-closeout-required"].includes(projected.next_action?.code) &&
           !operatingEvidenceReplacement &&
           (!unmerged || projected.state !== "architecture-superseded") &&
           projected.projection?.state !== "pre-merge-source-binding-invalid"
@@ -3088,9 +3168,35 @@ export function createDeliveryArtWorkSessionController({
           store.removeSession(session);
           return current;
         }
+        const reviewedCloseout = current.next_action.code === "architecture-reviewed-closeout-required" ||
+          artAlreadyClosed && !store.readArtifact(session, session.artifacts.review_packet_file);
+        if (reviewedCloseout && typeof artifactAdapter.findFinalizedReviewPacket === "function") {
+          const pullRequest = await sourceAdapter.inspectPullRequest(session);
+          const scopeMatches = authoritativeContexts.every(entry =>
+            entry.delivery_id === session.delivery_id && targetItem(entry)?.owner_repo === session.owner_repo);
+          const architecture = session.architecture.required ? await architectureBinding(session) : null;
+          const sameLanding = !architecture || architectureLandingUnitId({
+            architecture: architecture.current_artifact ?? architecture.artifact,
+            coveredWorkItemIds: session.covered_work_item_ids,
+          }) === session.landing_unit_id;
+          if (scopeMatches && sameLanding && pullRequest?.state === "merged") {
+            const { packet } = await artifactAdapter.findFinalizedReviewPacket({
+              deliveryId: session.delivery_id,
+              matches: candidate => finalizedReviewMatchesLandedSession(candidate, session, pullRequest),
+            });
+            if (packet) store.writeArtifact(session, session.artifacts.review_packet_file, packet);
+            else if (!artAlreadyClosed) throw new DeliveryArtWorkSessionError(
+              "delivery_art_work_session_finalized_review_missing",
+              "The original merge is visible but a finalized review for this exact scope could not be confirmed.",
+            );
+          } else if (!artAlreadyClosed) throw new DeliveryArtWorkSessionError(
+            "delivery_art_work_session_recovery_target_invalid",
+            "The current work scope or original merged pull request no longer matches this session.",
+          );
+        }
         if (
           !artAlreadyClosed &&
-          current.next_action.code !== "art-closeout-required"
+          !reviewedCloseout && current.next_action.code !== "art-closeout-required"
         ) {
           throw new DeliveryArtWorkSessionError(
             "delivery_art_work_session_closeout_not_ready",

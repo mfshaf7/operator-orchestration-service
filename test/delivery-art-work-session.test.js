@@ -2424,6 +2424,56 @@ test("superseded sessions with source or evidence activity cannot reconstruct", 
   assert.equal(evidenceBlocked.architecture_supersession.reconstructable, false);
 });
 
+test("reviewed open source survives a changed verification plan only at the original approved head", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "oos-work-reviewed-source-refresh-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const original = architecturePacket("a");
+  const harness = createHarness(root, { architectureArtifact: original });
+  const decision = acceptedDecision();
+  decision.architecture = {
+    required: true,
+    artifact_location: { repo: "operator-orchestration-service", relative_path: ".art/architecture.json" },
+  };
+  decision.human_gate_work_item_ids.security_acceptance = [];
+  await harness.controller.start("963", { decision });
+  const session = harness.store.readByAlias("work-item-963");
+  const corrected = structuredClone(original);
+  corrected.integrity.content_digest = `sha256:${"c".repeat(64)}`;
+  corrected.custody.uri = `wgcf://artifacts/delivery-art/sha256/${"c".repeat(64)}`;
+  corrected.conformance_plan = { required: true, cases: [] };
+  harness.setCurrentArchitecture(corrected);
+  const pullRequest = {
+    state: "open", url: "https://github.com/example/owner/pull/19", base_ref: "main",
+    head_commit: "a".repeat(40), merge_commit: null,
+    review: { approved: true, reviewed_head_commit: "a".repeat(40) },
+  };
+  harness.setPullRequest(pullRequest);
+  harness.setPristineSource({
+    pristine: false, worktree_present: true, remote_branch_head: pullRequest.head_commit,
+    reasons: ["reviewed-pull-request-exists"], pull_request: pullRequest,
+  });
+  const state = await harness.controller.status("963");
+  assert.equal(state.next_action.code, "architecture-reviewed-source-refresh-required");
+  const recovery = {
+    mode: "resume-reviewed-source", session_id: session.session_id, session_revision: session.updated_at,
+    pull_request: { url: pullRequest.url, head_commit: pullRequest.head_commit, merge_commit: null },
+    reason: "Keep the same approved source and run the revised verification plan.",
+  };
+  await assert.rejects(harness.controller.recover("963", {
+    operatorId: session.operator.id,
+    recovery: { ...recovery, pull_request: { ...recovery.pull_request, head_commit: "f".repeat(40) } },
+  }), { code: "delivery_art_work_session_recovery_source_mismatch" });
+
+  await harness.controller.recover("963", { operatorId: session.operator.id, recovery });
+  const refreshed = harness.store.readByAlias("work-item-963");
+  assert.equal(refreshed.session_id, session.session_id);
+  assert.equal(refreshed.landing_unit.branch, session.landing_unit.branch);
+  assert.deepEqual(harness.store.readArtifact(refreshed, refreshed.architecture.artifact_file), corrected);
+  const archive = harness.store.readArtifact(refreshed, `artifacts/reviewed-source-refresh-${"a".repeat(64)}.json`);
+  assert.deepEqual(archive.pull_request, recovery.pull_request);
+  assert.deepEqual(archive.records[0].value, original);
+});
+
 test("Work Session reports only failed checks for its current owner revision", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "oos-work-failed-check-read-"));
   t.after(() => rm(root, { recursive: true, force: true }));

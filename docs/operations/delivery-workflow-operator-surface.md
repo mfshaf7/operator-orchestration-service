@@ -2107,6 +2107,21 @@ workspace refresh into a readiness timeout. No cross-request proof cache exists.
 
 ### Console Execution navigation and completion follow-up
 
+When verification changes while an approved pull request is still open, read
+the Work Session and choose **Continue with reviewed source** when offered.
+The broker checks the exact approved head, original branch and work scope
+before applying the updated plan. The earlier records stay available for
+audit and the updated checks run before completion.
+
+For a superseded session whose original changes are already merged, choose
+**Finish from reviewed result**. The broker matches the stored review to the
+approved scope and exact merge before completing the covered items. Feature
+outcome review can read this proof from the initiative's recorded evidence.
+
+To complete a PI Objective, first review **Prepare this objective** in
+Execution and save any missing details. Record the earned outcome and actual
+value after reviewing the result, then complete the objective separately.
+
 The Console overview uses OOS `execution_navigation` from current ART preparation,
 progress and terminal descendant facts. Refinement preserves native taxonomy and
 status: a prepared story may still have native status `new`. Preparation routes

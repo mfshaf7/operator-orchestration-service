@@ -116,7 +116,22 @@
             "required": ["offset_utf16", "before"],
             "properties": {
               "offset_utf16": {"type": "integer", "minimum": 0, "maximum": 4194304},
-              "before": {"type": "string", "maxLength": 16384}
+              "before": {"type": "string", "maxLength": 16384},
+              "additional": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 15,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["offset_utf16", "before", "content"],
+                  "properties": {
+                    "offset_utf16": {"type": "integer", "minimum": 0, "maximum": 4194304},
+                    "before": {"type": "string", "maxLength": 16384},
+                    "content": {"type": "string", "maxLength": 16384}
+                  }
+                }
+              }
             }
           },
           "expected_digest": {

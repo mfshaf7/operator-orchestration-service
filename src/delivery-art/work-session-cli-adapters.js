@@ -24,7 +24,7 @@ import { createHostSourceGitReader } from "../instance-records/host-source-git.j
 import { captureSavedProjectSource } from "../project-runtime/saved-source.js";
 import { HttpError } from "../errors.js";
 import { deliveryEditorBase, readAcknowledgedProjectDraft } from "../source-authoring/operator-drafts.js";
-import { applySourcePatch, MAX_PATCH_FILE_BYTES, readSourceTextRegion } from "../source-authoring/source-text-patch.js";
+import { applySourcePatch, MAX_PATCH_FILE_BYTES, readSourceTextRegion, sourcePatchBytes } from "../source-authoring/source-text-patch.js";
 import { DELIVERY_SOURCE_REALIZATION_RECORD } from "./source-realization.js";
 import {
   DELIVERY_ART_EVIDENCE_PROFILE_PATH,
@@ -1221,7 +1221,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
           throw new Error("Source realization requires well-formed UTF-8 text without binary NUL bytes.");
         }
         const size = Buffer.byteLength(finalContent, "utf8");
-        totalBytes += isPatch ? Buffer.byteLength(operation.content) + Buffer.byteLength(operation.patch.before) : size;
+        totalBytes += isPatch ? sourcePatchBytes(operation) : size;
         workingBytes += size;
         if (size > (isPatch ? MAX_PATCH_FILE_BYTES : MAX_REALIZATION_FILE_BYTES) || totalBytes > 512 * 1024 ||
             workingBytes > 16 * 1024 * 1024) {

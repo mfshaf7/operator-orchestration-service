@@ -79679,7 +79679,8 @@
                   "mode": {
                     "enum": [
                       "archive-unmerged",
-                      "archive-merged-evidence"
+                      "archive-merged-evidence",
+                      "resume-reviewed-source"
                     ]
                   },
                   "pull_request": {
@@ -79706,8 +79707,15 @@
                             "pattern": "^[0-9a-f]{40}$"
                           },
                           "merge_commit": {
-                            "type": "string",
-                            "pattern": "^[0-9a-f]{40}$"
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{40}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         }
                       }
@@ -79753,7 +79761,12 @@
                     },
                     "properties": {
                       "pull_request": {
-                        "type": "object"
+                        "type": "object",
+                        "properties": {
+                          "merge_commit": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -79787,7 +79800,36 @@
                         "const": "archive-merged-evidence"
                       },
                       "pull_request": {
-                        "type": "object"
+                        "type": "object",
+                        "properties": {
+                          "merge_commit": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "mode",
+                      "pull_request"
+                    ],
+                    "not": {
+                      "required": [
+                        "source"
+                      ]
+                    },
+                    "properties": {
+                      "mode": {
+                        "const": "resume-reviewed-source"
+                      },
+                      "pull_request": {
+                        "type": "object",
+                        "properties": {
+                          "merge_commit": {
+                            "type": "null"
+                          }
+                        }
                       }
                     }
                   }
@@ -98190,6 +98232,35 @@
                     "before": {
                       "type": "string",
                       "maxLength": 16384
+                    },
+                    "additional": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 15,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "offset_utf16",
+                          "before",
+                          "content"
+                        ],
+                        "properties": {
+                          "offset_utf16": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 4194304
+                          },
+                          "before": {
+                            "type": "string",
+                            "maxLength": 16384
+                          },
+                          "content": {
+                            "type": "string",
+                            "maxLength": 16384
+                          }
+                        }
+                      }
                     }
                   }
                 },
@@ -106001,6 +106072,35 @@
                     "before": {
                       "type": "string",
                       "maxLength": 16384
+                    },
+                    "additional": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 15,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "offset_utf16",
+                          "before",
+                          "content"
+                        ],
+                        "properties": {
+                          "offset_utf16": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 4194304
+                          },
+                          "before": {
+                            "type": "string",
+                            "maxLength": 16384
+                          },
+                          "content": {
+                            "type": "string",
+                            "maxLength": 16384
+                          }
+                        }
+                      }
                     }
                   }
                 },

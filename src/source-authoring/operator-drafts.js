@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
-import { validSourcePatch } from "./source-text-patch.js";
+import { sourcePatchBytes, validSourcePatch } from "./source-text-patch.js";
 
 const schema = JSON.parse(readFileSync(new URL("../../contracts/delivery-art-work-session/operator-source-draft.schema.json", import.meta.url), "utf8"));
 const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -20,7 +20,7 @@ export function assertOperatorDraftCommand(value, error, allowPatch = false) {
       new Set(value.operations.map(operation => operation.path)).size !== value.operations.length ||
       value.operations.some(operation => operation.patch ? !allowPatch || !validSourcePatch(operation) :
         typeof operation.content === "string" && (!operation.content.isWellFormed() || operation.content.includes("\0") || Buffer.byteLength(operation.content) > 65_536)) ||
-      value.operations.reduce((size, operation) => size + Buffer.byteLength(operation.content ?? "") + Buffer.byteLength(operation.patch?.before ?? ""), 0) > 512 * 1024) {
+      value.operations.reduce((size, operation) => size + (operation.patch ? sourcePatchBytes(operation) : Buffer.byteLength(operation.content ?? "")), 0) > 512 * 1024) {
     throw error("draft_invalid", "Use the exact bounded text-source draft contract, distinct paths and valid UTF-8 content.", { statusCode: 400 });
   }
   return structuredClone(value);

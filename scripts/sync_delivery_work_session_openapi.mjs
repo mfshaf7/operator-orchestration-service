@@ -412,7 +412,7 @@ const components = {
               session_id: { type: "string", pattern: "^work-session:delivery-[1-9][0-9]*:[a-z0-9][a-z0-9._:-]*$" },
               session_revision: { type: "string", format: "date-time" },
               reason: { type: "string", minLength: 20 },
-              mode: { enum: ["archive-unmerged", "archive-merged-evidence"] },
+              mode: { enum: ["archive-unmerged", "archive-merged-evidence", "resume-reviewed-source"] },
               pull_request: {
                 oneOf: [
                   { type: "null" },
@@ -423,7 +423,7 @@ const components = {
                     properties: {
                       url: { type: "string", format: "uri", pattern: "^https://" },
                       head_commit: { type: "string", pattern: "^[0-9a-f]{40}$" },
-                      merge_commit: { type: "string", pattern: "^[0-9a-f]{40}$" },
+                      merge_commit: { oneOf: [{ type: "string", pattern: "^[0-9a-f]{40}$" }, { type: "null" }] },
                     },
                   },
                 ],
@@ -442,7 +442,7 @@ const components = {
               {
                 required: ["pull_request"],
                 not: { anyOf: [{ required: ["mode"] }, { required: ["source"] }] },
-                properties: { pull_request: { type: "object" } },
+                properties: { pull_request: { type: "object", properties: { merge_commit: { type: "string" } } } },
               },
               {
                 required: ["mode", "pull_request", "source"],
@@ -456,7 +456,15 @@ const components = {
                 not: { required: ["source"] },
                 properties: {
                   mode: { const: "archive-merged-evidence" },
-                  pull_request: { type: "object" },
+                  pull_request: { type: "object", properties: { merge_commit: { type: "string" } } },
+                },
+              },
+              {
+                required: ["mode", "pull_request"],
+                not: { required: ["source"] },
+                properties: {
+                  mode: { const: "resume-reviewed-source" },
+                  pull_request: { type: "object", properties: { merge_commit: { type: "null" } } },
                 },
               },
             ],

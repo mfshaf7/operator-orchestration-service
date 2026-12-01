@@ -1219,6 +1219,14 @@ can reach OpenProject.
 
 ### PI Review Contract
 
+For an open PI Objective, the authorized continuation read can include its
+current preparation fields and assignable people. Save preparation through
+the existing work-item update with the reviewed `pi_preparation` input. It
+binds `expected_updated_at` to the native revision and saves the outcome, PI
+rationale, success signal and selected execution fields together. OpenProject
+checks the record type, status and revision before saving. The update does
+not change the schedule, record earned value or complete the objective.
+
 `POST /v1/delivery-initiatives/{delivery_id}/pi-review` records objective
 review outcome and actual business value for existing PI Objective work.
 
