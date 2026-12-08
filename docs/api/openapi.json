@@ -1701,7 +1701,7 @@
           "Proposal Workflow"
         ],
         "summary": "Apply one versioned Proposal workflow command",
-        "description": "Applies one authenticated, optimistic-concurrency triage, disposition, or prepared-handoff command. Exact command replays are idempotent.",
+        "description": "Applies one authenticated, version-bound triage, disposition, or handoff preparation command. Prototype requires a source home, and Handoff must use the current recorded route. Exact command replays are idempotent.",
         "operationId": "applyProposalWorkflowCommand",
         "security": [
           {

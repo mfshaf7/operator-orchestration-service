@@ -55,9 +55,9 @@ Disposition must select either `delivery` or `prototype` and must carry an
 explicit source-custody posture.
 
 Repository is a handoff gate, not a route target. The admitted repository modes
-are `existing`, `new`, and `not-required`. Their custody classifications are
-`existing-repo`, `new-repo-required`, `platform-internal`, and
-`non-source-work`.
+are `existing` and `new` for Prototype. Prototype Studio is an existing
+repository choice. Delivery also permits `not-required` for applicable
+platform-internal or non-source work.
 
 Handoff reviews an accepted route and its source-custody gate. A ready handoff
 may prepare a packet, but preparation does not prove target application. The
@@ -81,10 +81,13 @@ Commands against stale, offline, syncing, error, unknown-version, wrong-project,
 or non-OOS authority projections are invalid. Triage, Disposition, and Handoff
 also reject source lifecycle states outside their declared transition sets.
 
-An accepted Disposition without route and source custody is invalid. A ready
-Handoff with pending repository custody is invalid. An applied Handoff
-projection without a target-owned receipt and target record reference is
-invalid.
+An accepted Disposition requires an explicit route and source custody. The
+service rejects new Prototype commands with `not-required` custody. Handoff
+must carry the recorded route, including its current custody after any
+repository confirmation. A ready Handoff requires resolved custody for
+Prototype and resolved or explicitly unneeded custody for Delivery. Applied
+Handoff requires a target-owned receipt and target record reference. Historical
+events and original command replay retain the recorded decision.
 
 ## Live Runtime Boundary
 
