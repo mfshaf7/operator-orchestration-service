@@ -61,7 +61,6 @@ function assertCaller(record, callerId) {
 
 export function createProposalTargetService({ store, sourceClient, proposalWorkflowService, clock = () => new Date(), audit }) {
   async function verifyRepository(callerId, route) {
-    if (route?.source_custody?.repository_mode === "not-required") return;
     if (typeof proposalWorkflowService.verifyRepositoryForUse !== "function") throw proposalTargetError("repository_readiness_unavailable", "Repository onboarding readiness is unavailable. Project use stays blocked.", 503);
     await proposalWorkflowService.verifyRepositoryForUse({callerId, correlationId: "proposal-target-repository-use", ownerRepo: route?.source_custody?.owner, target: "prototype"});
   }

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createProposalRegisterReader } from "./register.js";
 import { parseIdeaId } from "../idea-model.js";
 import { HttpError } from "../errors.js";
@@ -134,6 +135,24 @@ function commandMutationFields(command) {
     status: "accepted",
     triageSummary: null,
   };
+}
+
+function assertProposalCommandRoute(command, recordedRoute) {
+  const { route, type } = command;
+  if (route?.target === "prototype" && route.source_custody.repository_mode === "not-required") {
+    throw new HttpError(
+      400,
+      "proposal_prototype_source_home_required",
+      "Choose Prototype Studio or another repository for this prototype's source.",
+    );
+  }
+  if (type === "handoff" && !isDeepStrictEqual(route, recordedRoute)) {
+    throw new HttpError(
+      409,
+      "proposal_handoff_route_changed",
+      "Handoff must use the recorded route. Refresh the proposal and review the current decision.",
+    );
+  }
 }
 
 function assertCommandBinding({ callerId, command, proposalId }) {
@@ -444,7 +463,6 @@ export function createProposalWorkflowService({
 
   async function verifyRouteRepository({callerId, correlationId, route}) {
     const custody = route?.source_custody;
-    // Incubation/planning without a selected repository stays available.
     if (!custody || custody.repository_mode === "not-required") return;
     if (custody.repository_gate_state !== "resolved") return;
     await verifyRepositoryForUse({callerId, correlationId, ownerRepo: custody.owner, target: route.target});
@@ -746,6 +764,7 @@ export function createProposalWorkflowService({
       });
     } else {
       assertSourcePrecondition({ command, record });
+      assertProposalCommandRoute(command.command, currentState.route);
       const acceptedAt = new Date().toISOString();
       const workflowState = applyProposalCommandToState({
         acceptedAt,

@@ -78,10 +78,13 @@ change.
 
 - `triage` records the operator summary and moves `captured` to `triaged`.
 - `disposition` records `accepted`, `parked`, or `rejected`. An accepted
-  disposition must include a Delivery or Prototype route and source custody.
-- `handoff` records a blocked or ready prepared-handoff packet. It does not
-  apply the packet to the target system and does not mark the Proposal
-  implemented.
+  disposition includes a route and source custody. For Prototype use Studio,
+  an existing repository, or a new repository request. Delivery also supports
+  work that needs no repository.
+- `handoff` prepares the recorded route. If a repository request is pending,
+  confirm the repository before recording Handoff as ready. Refresh and review
+  the current decision after a route conflict. Target application and downstream
+  completion have their own receipt and status.
 
 Each logical submission needs a stable `command_id`. Replaying the same ID and
 same command returns HTTP `200` with `replayed: true`. First acceptance returns

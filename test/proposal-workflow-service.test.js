@@ -551,6 +551,52 @@ test("Proposal command rejects stale state and caller spoofing before mutation",
   );
 });
 
+test("Prototype without a source home cannot create a decision or ready handoff", async () => {
+  const noRepositoryRoute = {
+    target: "prototype",
+    rationale: "Explore the idea in Prototype Studio.",
+    source_custody: {
+      classification: "non-source-work",
+      repository_mode: "not-required",
+      repository_gate_state: "not-required",
+      owner: "workspace-proposals",
+      source_ref: null,
+      rationale: "No source was selected.",
+    },
+  };
+  const state = defaultProposalState(NOW);
+  state.route = noRepositoryRoute;
+  const source = { record_ref: "openproject://work_packages/851", record_version: "version-17", projection_state: "current" };
+  const cases = [
+    {
+      status: "triaged",
+      workflowState: null,
+      command: { type: "disposition", outcome: "accepted", route: noRepositoryRoute, notes: "Explore this proposal." },
+      code: "proposal_prototype_source_home_required",
+    },
+    {
+      status: "accepted",
+      workflowState: JSON.stringify(state),
+      command: { type: "handoff", result: "ready", route: noRepositoryRoute, notes: "Prepare this proposal.", packet_ref: "proposal-packet:851" },
+      code: "proposal_prototype_source_home_required",
+    },
+    {
+      status: "accepted",
+      workflowState: JSON.stringify(state),
+      command: { type: "handoff", result: "ready", route: readyPrototypeState().route, notes: "Prepare this proposal.", packet_ref: "proposal-packet:851" },
+      code: "proposal_handoff_route_changed",
+    },
+  ];
+  for (const { status, workflowState, command: payload, code } of cases) {
+    const { service, calls } = createHarness({ currentRecord: record({ status, workflowState }) });
+    const command = triageCommand({ source: { ...source, status }, command: payload });
+    await assert.rejects(service.applyCommand({
+      callerId: command.operator.id, proposalId: command.proposal_id, command,
+    }), { code });
+    assert.equal(calls.some(([name]) => name === "applyProposalWorkflowMutation" || name === "addProposalEvent"), false);
+  }
+});
+
 test("Proposal handoff application creates Delivery once and replays from durable state", async () => {
   const harness = createHarness({ currentRecord: readyRecord() });
   const application = handoffApplication();
