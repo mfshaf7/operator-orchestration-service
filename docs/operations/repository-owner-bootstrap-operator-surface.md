@@ -289,3 +289,12 @@ the original pending owner request is included independently of the visible page
 Cursors bind caller, operator, owner and page size. A changed or mismatched cursor
 requires refreshing the first page; paging never reads source artifacts or grants
 new source authority. Older requests remain available through their exact reads.
+
+## Onboarding approval check
+
+Use **Check source setup** from the repository onboarding review to verify
+the exact custody selection and currently completed owner controls. The Broker
+reuses the control inspection required by the admission workflow. Approval
+remains unavailable until the check succeeds. An existing source-control
+setup can use the verified checkout path. Registration and activation are
+separate decisions.

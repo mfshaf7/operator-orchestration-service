@@ -70,8 +70,10 @@ export function repositoryCustodyStateRoot(env = process.env) {
 export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot() } = {}) {
   const records = path.join(root, "records");
   const locks = path.join(root, "locks");
+  const attachmentNotes = path.join(root, "attachment-notes");
   mkdirSync(records, { recursive: true, mode: 0o700 });
   mkdirSync(locks, { recursive: true, mode: 0o700 });
+  mkdirSync(attachmentNotes, { recursive: true, mode: 0o700 });
   // Derived read metadata only; request files remain canonical. Atomic file
   // replacement invalidates entries, including changes by another process.
   const catalog = new Map();
@@ -153,6 +155,15 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
     return record;
   }
 
+  function readAttachmentNote(requestId) {
+    try {
+      return JSON.parse(readFileSync(path.join(attachmentNotes, `${storageKey(requestId)}.json`), "utf8"));
+    } catch (error) {
+      if (error?.code === "ENOENT") return null;
+      throw new RepositoryCustodyStoreError("repository_custody_state_corrupt", "The retained attachment note could not be read.");
+    }
+  }
+
   function withRequestLock(requestId, operation) {
     if (typeof requestId !== "string" || !requestId) {
       throw new RepositoryCustodyStoreError(
@@ -198,6 +209,13 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
       descriptor = null;
       const result = operation({
         current: read(requestId),
+        putAttachmentNote(record) {
+          const previous = readAttachmentNote(requestId);
+          if (previous && JSON.stringify(previous) !== JSON.stringify(record)) {
+            throw new RepositoryCustodyStoreError("repository_custody_idempotency_conflict", "The attachment note is already bound to the original request.");
+          }
+          if (!previous) atomicWrite(path.join(attachmentNotes, `${storageKey(requestId)}.json`), record);
+        },
         put(record, options = {}) {
           if (record?.request?.request_id !== requestId) {
             throw new RepositoryCustodyStoreError(
@@ -221,6 +239,7 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
 
   return {
     get: read,
+    getAttachmentNote: readAttachmentNote,
     list({ cursor = null, limit = 25, view = "requests", providerRepositoryId = null, proposalId = null } = {}) {
       if (
         (cursor !== null && !/^[a-f0-9]{64}$/.test(cursor)) ||

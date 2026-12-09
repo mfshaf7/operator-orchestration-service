@@ -101,6 +101,22 @@ status and receipt; it does not call WGCF or the provider directly.
 The active source capabilities are `link-existing` and `provision-new` only.
 Repository lifecycle actions remain on their separately gated workflow.
 
+For a repository attached to a Proposal request, the Console supplies the
+original approval note alongside the canonical custody request. OOS verifies
+the note against the approval digest and stores it in installation-private
+custody state under the same request lock. Ordinary request results, list
+responses, provider calls and audit events omit the note. The private
+`attachment-note` read requires the authenticated Console, its verified
+original operator, the exact Proposal, the completed custody request, and the
+immutable provider repository ID. If there is no saved note, the operator
+enters confirmation notes in the Console.
+
+Use **Check repository readiness** before confirming the repository in its
+Proposal request. This explicit check evaluates the exact current Proposal
+version, retained custody receipt, and accepted route. It invokes the same
+owner readiness rules as confirmation and does not record a Proposal decision.
+The final confirmation rechecks the current owner and route.
+
 ## Recovery
 
 The Console reloads retained custody requests through authenticated

@@ -311,6 +311,32 @@ function providerFailureRecord({
   });
 }
 
+function noteOperatorReference(operatorId) {
+  return { uri: `console://operators/${encodeURIComponent(operatorId)}`, digest: canonicalDigest({ operator_id: operatorId }) };
+}
+
+function attachmentNoteBinding(request, operatorId, note) {
+  const proposalId = /^repo-request:\/\/proposal\/(idea-[1-9][0-9]*)$/.exec(request.correlation.correlation_id)?.[1];
+  if (request.action !== "link-existing" || !proposalId || typeof operatorId !== "string" ||
+      typeof note !== "string" || note !== note.trim() || note.length < 12 || Buffer.byteLength(note) > 4096) {
+    throw new HttpError(403, "repository_attachment_note_binding_invalid", "The note does not match the approved repository attachment.");
+  }
+  const approval = {
+    uri: `console://repository-custody/approvals/${encodeURIComponent(request.request_id)}`,
+    digest: canonicalDigest({ approval_note: note, decision: "approve-link-existing", repository_request_ref: request.correlation.correlation_id,
+      created_for_request: true, operator_id: operatorId, request_id: request.request_id, requested_at: request.requested_at }),
+  };
+  if (!exactMatch(request.operator_ref, noteOperatorReference(operatorId)) ||
+      !exactMatch(request.authority.approval_ref, approval)) {
+    throw new HttpError(403, "repository_attachment_note_binding_invalid", "The note does not match the approved repository attachment.");
+  }
+  return {
+    schema_version: 1, request_id: request.request_id, request_digest: request.request_digest,
+    proposal_id: proposalId, provider_repository_id: request.target.provider_repository_id,
+    operator_id: operatorId, note,
+  };
+}
+
 export function createRepositoryCustodyService({
   audit,
   clock = () => new Date(),
@@ -349,8 +375,9 @@ export function createRepositoryCustodyService({
     return { ...validateStored(record), replayed: true };
   }
 
-  async function execute({ callerId, input }) {
+  async function execute({ callerId, input, operatorId, attachmentNote }) {
     const request = assertRepositoryCustodyRequest(input);
+    const boundNote = attachmentNote === undefined ? null : attachmentNoteBinding(request, operatorId, attachmentNote);
     if (!["link-existing", "provision-new"].includes(request.action)) {
       throw new HttpError(
         409,
@@ -365,7 +392,7 @@ export function createRepositoryCustodyService({
         "A repository request association requires its exact Proposal reference and an admitted create or attach action.");
     }
     try {
-      return await store.transact(request.request_id, async ({ current, put }) => {
+      return await store.transact(request.request_id, async ({ current, put, putAttachmentNote }) => {
         if (current?.request?.request_digest !== undefined &&
             current.request.request_digest !== request.request_digest) {
           throw new HttpError(
@@ -472,6 +499,7 @@ export function createRepositoryCustodyService({
                 request,
               })
             : await linkExisting({
+                retainNote: boundNote ? () => putAttachmentNote(boundNote) : undefined,
                 clock,
                 decision: readiness.decision,
                 decisionRef: readiness.decisionRef,
@@ -507,6 +535,23 @@ export function createRepositoryCustodyService({
     readMetadata,
     connections() { return providerClient.connections?.() ?? {schema_version: 1, default_connection_id: null, connections: []}; },
     project,
+    async attachmentNote({ requestId, proposalId, providerRepositoryId, operatorId }) {
+      const unavailable = () => new HttpError(404, "repository_attachment_note_not_found", "No original attachment note is available for this selection.");
+      const result = await project(requestId);
+      if (result.status !== "succeeded" || result.request.action !== "link-existing" ||
+          result.request.correlation.correlation_id !== `repo-request://proposal/${proposalId}` ||
+          result.provider_readback?.repository_identity.provider_repository_id !== providerRepositoryId ||
+          !exactMatch(result.request.operator_ref, noteOperatorReference(operatorId))) {
+        throw unavailable();
+      }
+      let retained;
+      try { retained = store.getAttachmentNote(requestId); }
+      catch (error) { storeFailure(error); }
+      if (!retained) throw unavailable();
+      const expected = attachmentNoteBinding(result.request, operatorId, retained.note);
+      if (!exactMatch(retained, expected)) throw unavailable();
+      return { schema_version: 1, request_id: requestId, proposal_id: proposalId, provider_repository_id: providerRepositoryId, note: retained.note };
+    },
     async list({ cursor = null, limit = 25, ...selection } = {}) {
       try {
         const page = store.list({ cursor, limit, ...selection });
@@ -533,6 +578,7 @@ async function linkExisting({
   providerClient,
   put,
   request,
+  retainNote,
 }) {
   const attemptCount = (existing?.provider_operation.attempt_count ?? 0) + 1;
   const operation = providerOperation({
@@ -548,6 +594,7 @@ async function linkExisting({
     request,
     status: "applying",
   }), { replaceMutable: existing !== null });
+  retainNote?.();
 
   let readback;
   try {

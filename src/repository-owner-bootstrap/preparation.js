@@ -78,7 +78,9 @@ export function createRepositoryOwnerBootstrapPreparation({ callerOperatorBindin
       const paths = inspectOnly ? verificationInspectionPaths : sourceOwnerBootstrapPaths(input.with_ci);
       const source = await sourceReader.inspect({ providerRepository: before.provider_repository, paths,
         ownerAuthority: before, callerId, operatorId, operation });
-      if (!qualifiedOwnerSource(source, before)) fail("Source inspection requires the exact main branch and a verified private-access connection where applicable.");
+      if (!qualifiedOwnerSource(source, before)) {
+        throw new HttpError(503, "repository_owner_bootstrap_setup_controls_unavailable", "Source inspection requires the exact main branch and a verified private-access connection where applicable.");
+      }
       const existing = inspectExistingSourceOwnerControls({ ownerRepo: input.owner_repo, fetchedBase: source.fetched_base, observedFiles: source.observed_files });
       if (operation === "configure-verification" && (!existing || existing.source_change_required || input.with_ci !== false)) fail("Active verification requires existing reviewed owner controls and cannot request CI changes.");
       const selectedProfile = input.evidence_profile ?? existing?.evidence_profile ?? sourceControlEvidenceProfile(input.owner_repo);
@@ -90,7 +92,9 @@ export function createRepositoryOwnerBootstrapPreparation({ callerOperatorBindin
         profile: selectedProfile, applicationMarkers: input.application_markers,
         withCi: input.with_ci, observedFiles: source.observed_files });
       const after = assertOwnerSetupAuthority(await authority(), operation);
-      if (canonicalDigest(selected(before)) !== canonicalDigest(selected(after))) fail("The selected proposed owner or custody changed during preparation.");
+      if (canonicalDigest(selected(before)) !== canonicalDigest(selected(after))) {
+        throw new HttpError(409, "repository_owner_bootstrap_setup_source_changed", "The selected proposed owner or custody changed during preparation.");
+      }
       const body = { schema_version: 1, workflow_id: "repository-owner-bootstrap-preparation",
         caller_id: callerId, operator_id: operatorId, decision_ref: input.decision_ref,
         ...(operation === "configure-verification" ? { operation } : {}),
