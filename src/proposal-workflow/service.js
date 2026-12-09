@@ -457,7 +457,10 @@ export function createProposalWorkflowService({
     try { await requireRepositoryReady({callerId, correlationId, repoName: name, target}); }
     catch (error) {
       if (error instanceof HttpError && error.code === "proposal_repository_route_unavailable") throw error;
-      throw new HttpError(error?.statusCode >= 500 ? 503 : 409, "proposal_repository_onboarding_required", "Complete repository onboarding in Workspace Registry before using this repository. Current readiness could not be confirmed.");
+      if (error?.code === "repository_not_admitted" && error.statusCode === 409) {
+        throw new HttpError(409, "proposal_repository_onboarding_required", "Complete repository onboarding in Workspace Registry before using this repository.");
+      }
+      throw new HttpError(503, "proposal_repository_readiness_unavailable", "Current repository readiness could not be verified. Try the check again before confirming.");
     }
   }
 
@@ -466,6 +469,50 @@ export function createProposalWorkflowService({
     if (!custody || custody.repository_mode === "not-required") return;
     if (custody.repository_gate_state !== "resolved") return;
     await verifyRepositoryForUse({callerId, correlationId, ownerRepo: custody.owner, target: route.target});
+  }
+
+  async function readVerifiedCustody({ requestId, receipt, requestRef }) {
+    if (!readRepositoryCustody) {
+      throw new HttpError(503, "proposal_repository_custody_unavailable", "Repository custody evidence is unavailable.");
+    }
+    const custody = await readRepositoryCustody(requestId);
+    if (custody.status !== "succeeded" || custody.receipt?.outcome !== "succeeded" ||
+        custody.request.request_id !== requestId || custody.receipt_ref?.uri !== receipt?.uri ||
+        custody.receipt_ref?.digest !== receipt?.digest || !custody.provider_readback?.repository_identity) {
+      throw new HttpError(409, "proposal_repository_custody_not_proven", "Resolution requires the exact successful Repository custody receipt and provider readback.");
+    }
+    if (requestRef && (!["provision-new", "link-existing"].includes(custody.request.action) ||
+        custody.request.correlation?.correlation_id !== requestRef)) {
+      throw new HttpError(409, "proposal_repository_creation_not_bound",
+        "Create or explicitly attach the repository from this request. An unrelated custody receipt cannot fulfil it.");
+    }
+    return custody;
+  }
+
+  function requirePendingRepositoryGate(state) {
+    if (state.route?.source_custody.classification !== "new-repo-required" ||
+        state.route.source_custody.repository_gate_state !== "pending" ||
+        !["not-requested", "blocked"].includes(state.handoff.state)) {
+      throw new HttpError(409, "proposal_repository_gate_not_pending", "Only an accepted pending repository gate may be resolved.");
+    }
+  }
+
+  async function checkRepositoryReadiness({ callerId, correlationId, proposalId, input }) {
+    if (!input || Array.isArray(input) || Object.keys(input).sort().join(",") !== "custody_receipt_ref,custody_request_id,source" ||
+        !/^repository-custody-request:[A-Za-z0-9._:-]+$/.test(input.custody_request_id ?? "") ||
+        !input.custody_receipt_ref || !input.source || input.source.status !== "accepted") {
+      throw new HttpError(400, "proposal_repository_readiness_input_invalid", "Select the exact Proposal version and repository result.");
+    }
+    const { record } = await getRecordAndEvents(proposalId);
+    assertSourcePrecondition({ command: input, record });
+    const state = parseProposalState(record.workflowState, record.updatedAt);
+    requirePendingRepositoryGate(state);
+    const custody = await readVerifiedCustody({
+      requestId: input.custody_request_id, receipt: input.custody_receipt_ref, requestRef: `repo-request://proposal/${proposalId}`,
+    });
+    await verifyRepositoryForUse({ callerId, correlationId, ownerRepo: custody.request.requested_custody.workspace_owner_ref, target: state.route.target });
+    return { schema_version: 1, proposal_id: proposalId, record_version: input.source.record_version,
+      custody_request_id: input.custody_request_id, custody_receipt_ref: custody.receipt_ref, ready: true };
   }
 
   async function automationUserRef() {
@@ -859,29 +906,12 @@ export function createProposalWorkflowService({
         }
       } else {
         assertSourcePrecondition({ command: resolution, record });
-        if (state.route?.source_custody.classification !== "new-repo-required" ||
-            state.route.source_custody.repository_gate_state !== "pending" ||
-            !["not-requested", "blocked"].includes(state.handoff.state)) {
-          throw new HttpError(409, "proposal_repository_gate_not_pending", "Only an accepted pending repository gate may be resolved.");
-        }
+        requirePendingRepositoryGate(state);
       }
-      if (!readRepositoryCustody) {
-        throw new HttpError(503, "proposal_repository_custody_unavailable", "Repository custody evidence is unavailable.");
-      }
-      const custody = await readRepositoryCustody(resolution.custody_request_id);
-      if (custody.status !== "succeeded" || custody.receipt?.outcome !== "succeeded" ||
-          custody.receipt_ref?.uri !== resolution.custody_receipt_ref.uri ||
-          custody.receipt_ref?.digest !== resolution.custody_receipt_ref.digest ||
-          !custody.provider_readback?.repository_identity) {
-        throw new HttpError(409, "proposal_repository_custody_not_proven", "Resolution requires the exact successful Repository custody receipt and provider readback.");
-      }
-      // Historical committed acknowledgements may recover their exact original inputs.
-      // New acknowledgements must fulfil this request, never adopt unrelated custody.
-      if (!replayed && (!["provision-new", "link-existing"].includes(custody.request.action) ||
-          custody.request.correlation?.correlation_id !== resolution.repository_request_ref)) {
-        throw new HttpError(409, "proposal_repository_creation_not_bound",
-          "Create or explicitly attach the repository from this request. An unrelated custody receipt cannot fulfil it.");
-      }
+      const custody = await readVerifiedCustody({
+        requestId: resolution.custody_request_id, receipt: resolution.custody_receipt_ref,
+        requestRef: replayed ? null : resolution.repository_request_ref,
+      });
       const owner = custody.request.requested_custody.workspace_owner_ref;
       if (!replayed) await verifyRepositoryForUse({callerId, correlationId, ownerRepo: owner, target: state.route.target});
       const repoRef = custody.provider_readback.canonical_url;
@@ -1255,6 +1285,7 @@ export function createProposalWorkflowService({
 
   return {
     applyCommand,
+    checkRepositoryReadiness,
     resolveRepositoryGate,
     applyHandoff,
     acknowledgePrototypeHandoff,

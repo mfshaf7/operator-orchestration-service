@@ -13,6 +13,7 @@ import test from "node:test";
 import { HttpError } from "../src/errors.js";
 import { createRepositoryCustodyService } from "../src/repository-custody/service.js";
 import { createRepositoryCustodyStore } from "../src/repository-custody/store.js";
+import { canonicalDigest } from "../src/delivery-art/canonical-json.js";
 import {
   custodyDecision,
   custodyRequest,
@@ -175,6 +176,42 @@ test("repository custody links an exact provider identity and replays without si
     );
   } finally {
     target.cleanup();
+  }
+});
+
+test("original attachment notes survive reopen, remain private and bind the exact operator and repository", async () => {
+  const fixture = harness({ decision: custodyDecision });
+  try {
+    const operatorId = "operator:example";
+    const note = "This private repository was built for the selected Proposal.";
+    const original = fixture.request;
+    const proposalId = "idea-851";
+    const correlationId = `repo-request://proposal/${proposalId}`;
+    const reference = (uri, body) => ({ uri, digest: canonicalDigest(body) });
+    const input = custodyRequest({
+      correlation: { correlation_id: correlationId, causation_id: null },
+      operator_ref: reference(`console://operators/${encodeURIComponent(operatorId)}`, { operator_id: operatorId }),
+      authority: { ...original.authority, approval_ref: reference(
+        `console://repository-custody/approvals/${encodeURIComponent(original.request_id)}`, {
+          approval_note: note, decision: "approve-link-existing", repository_request_ref: correlationId,
+          created_for_request: true, operator_id: operatorId, request_id: original.request_id, requested_at: original.requested_at,
+        }) },
+    });
+    const command = { callerId: "governance-operations-console", operatorId, input, attachmentNote: note };
+    await assert.rejects(fixture.service.execute({ ...command, attachmentNote: note + " Changed." }), { code: "repository_attachment_note_binding_invalid" });
+    assert.equal(fixture.calls.length, 0);
+    assert.equal((await fixture.service.execute(command)).status, "succeeded");
+    assert.equal((await fixture.service.execute(command)).replayed, true);
+    const reopened = createRepositoryCustodyService({ store: createRepositoryCustodyStore({ root: fixture.root }) });
+    const selection = { requestId: input.request_id, proposalId, providerRepositoryId: input.target.provider_repository_id, operatorId };
+    assert.equal((await reopened.attachmentNote(selection)).note, note);
+    for (const different of [{ operatorId: "operator:someone-else" }, { proposalId: "idea-852" }, { providerRepositoryId: "123456788" }]) {
+      await assert.rejects(reopened.attachmentNote({ ...selection, ...different }), { code: "repository_attachment_note_not_found" });
+    }
+    assert.equal(JSON.stringify(await reopened.project(input.request_id)).includes(note), false);
+    assert.equal(JSON.stringify(await reopened.list()).includes(note), false);
+  } finally {
+    fixture.cleanup();
   }
 });
 

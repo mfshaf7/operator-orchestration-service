@@ -1466,16 +1466,23 @@ async function handleProposalCommand({
   sendJson(response, result.replayed ? 200 : 201, result);
 }
 
-async function handleProposalRepositoryResolution({ config, proposalId, proposalWorkflowService, request, response }) {
+async function handleProposalRepositoryResolution({ config, proposalId, proposalWorkflowService, request, response, check = false }) {
   const caller = authenticateCaller(request, config);
   assertCallerIdentityBound(caller, "Repository gate resolution");
   if (caller.id !== "governance-operations-console") {
     throw new HttpError(403, "proposal_repository_resolution_caller_invalid", "Only the authenticated Console may resolve a Repository gate.");
   }
   assertProposalWorkflowConfigured(config);
+  const input = await readJsonBody(request, { maxBytes: MAX_PROPOSAL_COMMAND_BODY_BYTES });
+  if (check) {
+    sendJson(response, 200, await proposalWorkflowService.checkRepositoryReadiness({
+      callerId: caller.id, proposalId, correlationId: createCorrelationId(request), input,
+    }));
+    return;
+  }
   const result = await proposalWorkflowService.resolveRepositoryGate({
     callerId: caller.id, proposalId, correlationId: createCorrelationId(request),
-    resolution: await readJsonBody(request, { maxBytes: MAX_PROPOSAL_COMMAND_BODY_BYTES }),
+    resolution: input,
   });
   sendJson(response, result.replayed ? 200 : 201, result);
 }
@@ -4523,6 +4530,16 @@ async function handlePrototypeClosureOwnerReadback({ config, service, request, r
   sendJson(response, 200, await service.read(await readJsonBody(request, { canonical: true, maxBytes: 4096 })));
 }
 
+function attachmentNoteOperator(request, caller) {
+  const operator = request.headers["x-console-principal-ref"];
+  if (caller.id !== "governance-operations-console" || typeof operator !== "string" ||
+      !operator.trim() || operator !== operator.trim() || operator.length > 256 ||
+      !(Date.parse(request.headers["x-console-session-expires-at"]) > Date.now())) {
+    throw new HttpError(403, "repository_attachment_note_operator_required", "The attachment note requires a verified Console operator.");
+  }
+  return operator;
+}
+
 async function handleRepositoryCustodyCommand({
   config,
   repositoryCustodyService,
@@ -4531,14 +4548,33 @@ async function handleRepositoryCustodyCommand({
 }) {
   const caller = authenticateCaller(request, config);
   assertCallerIdentityBound(caller, "Repository custody commands");
+  const body = await readJsonBody(request, { canonical: true, maxBytes: MAX_REPOSITORY_CUSTODY_REQUEST_BODY_BYTES });
+  const hasNote = Boolean(body && Object.hasOwn(body, "attachment_note"));
+  if (hasNote && (Object.keys(body).sort().join(",") !== "attachment_note,request" || typeof body.attachment_note !== "string")) {
+    throw new HttpError(400, "repository_attachment_note_request_invalid", "Provide only the approved attachment request and its original note.");
+  }
   const result = await repositoryCustodyService.execute({
     callerId: caller.id,
-    input: await readJsonBody(request, {
-      canonical: true,
-      maxBytes: MAX_REPOSITORY_CUSTODY_REQUEST_BODY_BYTES,
-    }),
+    input: hasNote ? body.request : body,
+    ...(hasNote ? { operatorId: attachmentNoteOperator(request, caller), attachmentNote: body.attachment_note } : {}),
   });
   sendJson(response, 200, result);
+}
+
+async function handleRepositoryAttachmentNote({ config, repositoryCustodyService, request, requestId, response, url }) {
+  const caller = authenticateCaller(request, config);
+  assertCallerIdentityBound(caller, "Repository attachment note");
+  const operatorId = attachmentNoteOperator(request, caller);
+  const query = url.searchParams;
+  if ([...query.keys()].sort().join(",") !== "proposal_id,provider_repository_id" ||
+      !/^idea-[1-9][0-9]*$/.test(query.get("proposal_id") ?? "") ||
+      !/^[1-9][0-9]*$/.test(query.get("provider_repository_id") ?? "")) {
+    throw new HttpError(400, "repository_attachment_note_selector_invalid", "Select the exact Proposal and provider repository.");
+  }
+  response.setHeader("Cache-Control", "no-store");
+  sendJson(response, 200, await repositoryCustodyService.attachmentNote({
+    requestId, proposalId: query.get("proposal_id"), providerRepositoryId: query.get("provider_repository_id"), operatorId,
+  }));
 }
 
 async function handleRepositoryCustodyProjection({
@@ -6639,6 +6675,9 @@ export function createApp({
       if (request.method === "POST" && url.pathname === "/v1/repository-owner-bootstrap/preparations") {
         await handleRepositoryOwnerBootstrap({ action: "prepare", config, repositoryOwnerBootstrapService, request, response, url }); return;
       }
+      if (request.method === "POST" && url.pathname === "/v1/repository-owner-bootstrap/controls-readiness") {
+        await handleRepositoryOwnerBootstrap({ action: "checkControls", config, repositoryOwnerBootstrapService, request, response, url }); return;
+      }
       if (request.method === "POST" && url.pathname === "/v1/repository-owner-bootstrap/requests") {
         await handleRepositoryOwnerBootstrap({ action: "create", config, repositoryOwnerBootstrapService, request, response, url }); return;
       }
@@ -7016,6 +7055,15 @@ export function createApp({
           request,
           response,
         });
+        return;
+      }
+
+      if (
+        request.method === "GET" &&
+        /^\/v1\/repository-custody\/requests\/[^/]+\/attachment-note$/.test(url.pathname)
+      ) {
+        if (!repositoryCustodyService) throw new HttpError(503, "repository_custody_runtime_not_configured", "The repository custody runtime is not configured.");
+        await handleRepositoryAttachmentNote({ config, repositoryCustodyService, request, response, url, requestId: decodeURIComponent(url.pathname.split("/")[4]) });
         return;
       }
 
@@ -7643,7 +7691,14 @@ export function createApp({
       }
 
       if (request.method === "POST" && /^\/v1\/proposals\/[^/]+\/repository-resolution$/.test(url.pathname)) {
-        await handleProposalRepositoryResolution({ config, proposalId: decodeURIComponent(url.pathname.split("/")[3]), proposalWorkflowService, request, response });
+        await handleProposalRepositoryResolution({ config, proposalId: decodeURIComponent(url.pathname.split("/")[3]), proposalWorkflowService,
+          request, response });
+        return;
+      }
+
+      if (request.method === "POST" && /^\/v1\/proposals\/[^/]+\/repository-readiness$/.test(url.pathname)) {
+        await handleProposalRepositoryResolution({ config, proposalId: decodeURIComponent(url.pathname.split("/")[3]), proposalWorkflowService,
+          request, response, check: true });
         return;
       }
 

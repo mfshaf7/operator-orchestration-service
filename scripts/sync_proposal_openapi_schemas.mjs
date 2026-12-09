@@ -62,6 +62,34 @@ resolutionPath.post.description = "Console-only, caller-bound resolution consume
 resolutionPath.post["x-oos-primary-caller"] = "governance-operations-console";
 resolutionPath.post.requestBody = { required: true, description: "Current accepted Proposal source, exact successful custody receipt, and operator-reviewed resolution notes. Retain identical inputs for interrupted acknowledgement replay.", content: { "application/json": { schema: { $ref: "#/components/schemas/ProposalRepositoryResolutionV1" }, example: resolutionExample } } };
 synchronized = upsertOpenApiPath(synchronized, "/v1/proposals/{proposal_id}/repository-resolution", resolutionPath);
+const readinessPath = structuredClone(resolutionPath);
+const readinessSelection = {
+  source: { record_ref: resolutionExample.source.record_ref, record_version: resolutionExample.source.record_version, status: "accepted" },
+  custody_request_id: resolutionExample.custody_request_id, custody_receipt_ref: resolutionExample.custody_receipt_ref,
+};
+const selectionProperties = {
+  source: { type: "object", additionalProperties: false, required: ["record_ref", "record_version", "status"], properties: {
+    record_ref: { type: "string" }, record_version: { type: "string" }, status: { const: "accepted" },
+  } },
+  custody_request_id: { type: "string" }, custody_receipt_ref: { type: "object", additionalProperties: false,
+    required: ["uri", "digest"], properties: { uri: { type: "string" }, digest: { type: "string" } } },
+};
+readinessPath.post.operationId = "checkProposalRepositoryReadiness";
+readinessPath.post.summary = "Check whether the selected repository can satisfy the current Proposal route";
+readinessPath.post.description = "Explicit operator preflight for the exact pending gate. Reuses the normal owner readiness evaluation and route policy without recording a Proposal decision or applying handoff.";
+readinessPath.post.requestBody = { required: true, description: "Accepted Proposal version and exact retained repository custody evidence.", content: { "application/json": {
+  schema: { type: "object", additionalProperties: false, required: Object.keys(selectionProperties), properties: selectionProperties },
+  example: readinessSelection,
+} } };
+const readinessResultProperties = { schema_version: { const: 1 }, ready: { const: true }, proposal_id: { type: "string" },
+  record_version: { type: "string" }, custody_request_id: selectionProperties.custody_request_id, custody_receipt_ref: selectionProperties.custody_receipt_ref };
+delete readinessPath.post.responses["201"];
+readinessPath.post.responses["200"] = { description: "This exact selection passed current owner readiness.", content: { "application/json": {
+  schema: { type: "object", additionalProperties: false, required: Object.keys(readinessResultProperties), properties: readinessResultProperties },
+  example: { schema_version: 1, ready: true, proposal_id: resolutionExample.proposal_id, record_version: readinessSelection.source.record_version,
+    custody_request_id: readinessSelection.custody_request_id, custody_receipt_ref: readinessSelection.custody_receipt_ref },
+} } };
+synchronized = upsertOpenApiPath(synchronized, "/v1/proposals/{proposal_id}/repository-readiness", readinessPath);
 
 synchronized = upsertOpenApiComponent(synchronized, "ProposalReadSnapshotV1", {
   type: "object", additionalProperties: false,

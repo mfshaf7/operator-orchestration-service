@@ -39,13 +39,14 @@ function repositoryResolution() {
   return { schema_version: 1, resolution_id: "repository-resolution:851:review-1", proposal_id: "idea-851",
     source: { record_ref: "openproject://work_packages/851", record_version: "version-17", projection_state: "current", status: "accepted" },
     operator: { id: "governance-operations-console" }, repository_request_ref: "repo-request://proposal/idea-851",
-    custody_request_id: "repository-request:todo", custody_receipt_ref: { uri: "oos://receipts/repository-custody/todo.json", digest: `sha256:${"a".repeat(64)}` },
+    custody_request_id: "repository-custody-request:todo", custody_receipt_ref: { uri: "oos://receipts/repository-custody/todo.json", digest: `sha256:${"a".repeat(64)}` },
     notes: "Use the successfully provisioned private product repository." };
 }
 
 function successfulRepositoryCustody() {
   return { status: "succeeded", receipt: { outcome: "succeeded" }, receipt_ref: repositoryResolution().custody_receipt_ref,
-    request: { action: "provision-new", correlation: {correlation_id: "repo-request://proposal/idea-851"}, requested_custody: { workspace_owner_ref: "repo:todo" } },
+    request: { request_id: repositoryResolution().custody_request_id, action: "provision-new",
+      correlation: {correlation_id: "repo-request://proposal/idea-851"}, requested_custody: { workspace_owner_ref: "repo:todo" } },
     provider_readback: { repository_identity: { provider: "github", provider_repository_id: "12345" }, canonical_url: "https://github.com/example-workspace/todo" } };
 }
 
@@ -992,11 +993,27 @@ test("successful repository creation cannot resolve a Proposal use gate before c
     let readinessReads = 0;
     const h = createHarness({currentRecord: pendingRepositoryRecord(), readRepositoryCustody: async () => successfulRepositoryCustody(),
       requireRepositoryReady: async ({repoName}) => { readinessReads++; assert.equal(repoName, 'todo'); throw new HttpError(status, 'repository_not_admitted', 'Synthetic not-ready authority'); }});
-    await assert.rejects(h.service.resolveRepositoryGate({callerId:'governance-operations-console',proposalId:'idea-851',resolution:repositoryResolution()}), error => error.code === 'proposal_repository_onboarding_required');
+    await assert.rejects(h.service.resolveRepositoryGate({callerId:'governance-operations-console',proposalId:'idea-851',resolution:repositoryResolution()}), error => error.statusCode === status && error.code === (status === 409 ? 'proposal_repository_onboarding_required' : 'proposal_repository_readiness_unavailable'));
     assert.equal(readinessReads, 1);
     assert.equal(h.calls.filter(([name]) => name === 'applyProposalWorkflowMutation' || name === 'addProposalWorkflowEvent').length, 0);
     assert.equal((await h.service.getProjection({callerId:'governance-operations-console',proposalId:'idea-851'})).route.source_custody.repository_gate_state,'pending');
   }
+});
+
+test("explicit route readiness checks only the exact retained selection and leave the Proposal pending", async () => {
+  const resolution = repositoryResolution();
+  const input = { source: resolution.source, custody_request_id: resolution.custody_request_id, custody_receipt_ref: resolution.custody_receipt_ref };
+  let checked = 0;
+  const harness = createHarness({ currentRecord: pendingRepositoryRecord(), readRepositoryCustody: async () => successfulRepositoryCustody(),
+    requireRepositoryReady: async ({ target, repoName }) => { assert.equal(target, "prototype"); assert.equal(repoName, "todo"); checked++; } });
+  const command = { callerId: "governance-operations-console", proposalId: "idea-851", input };
+  await assert.rejects(harness.service.checkRepositoryReadiness({ ...command, input: { ...input, source: { ...input.source, record_version: "version-99" } } }), { code: "proposal_version_stale" });
+  await assert.rejects(harness.service.checkRepositoryReadiness({ ...command, input: { ...input, custody_request_id: "repository-custody-request:other" } }), { code: "proposal_repository_custody_not_proven" });
+  assert.equal(checked, 0);
+  assert.equal((await harness.service.checkRepositoryReadiness(command)).ready, true);
+  assert.equal(checked, 1);
+  assert.equal((await harness.service.getProjection(command)).route.source_custody.repository_gate_state, "pending");
+  assert.equal(harness.calls.filter(([name]) => name === "applyProposalWorkflowMutation" || name === "addProposalWorkflowEvent").length, 0);
 });
 
 test("repository use is denied when the authoritative readiness reader is missing", async () => {

@@ -21,6 +21,17 @@ export function createRepositoryOwnerBootstrapFacade({ service, preparations, op
   };
   return {
     prepare: args => preparations.prepare(identified(args)),
+    async checkControls({ callerId, input }) {
+      if (!input || Object.keys(input).sort().join(",") !== "custody_request_id,owner_repo" ||
+          !/^[a-z0-9][a-z0-9._-]*$/.test(input.owner_repo ?? "") ||
+          !/^repository-custody-request:[A-Za-z0-9._:-]+$/.test(input.custody_request_id ?? "")) {
+        throw new HttpError(400, "repository_owner_controls_selection_invalid", "Select the exact workspace repository and its custody request.");
+      }
+      const selection = identified({ callerId, ownerRepo: input.owner_repo, custodyRequestId: input.custody_request_id });
+      const authority = await preparations.sourceAuthority(selection);
+      await service.ownerReadiness({ ...selection, providerRepository: authority.provider_repository });
+      return { schema_version: 1, owner_repo: input.owner_repo, custody_request_id: input.custody_request_id, ready: true };
+    },
     ...Object.fromEntries(["create", "list", "read", "draft", "start", "materializeExisting", "cancelUnapplied", "accept", "recover", "publish", "review", "merge", "close"]
       .map(method => [method, args => service[method](identified(args))])),
     prepareSourceCredential: args => service.prepareSourceCredential(args),

@@ -9325,7 +9325,29 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RepositoryCustodyRequestV1"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RepositoryCustodyRequestV1"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "request",
+                      "attachment_note"
+                    ],
+                    "properties": {
+                      "request": {
+                        "$ref": "#/components/schemas/RepositoryCustodyRequestV1"
+                      },
+                      "attachment_note": {
+                        "type": "string",
+                        "minLength": 12,
+                        "maxLength": 4096
+                      }
+                    }
+                  }
+                ]
               },
               "example": {
                 "schema_version": 1,
@@ -42716,6 +42738,535 @@
                 "example": {
                   "error": "project_runtime_request_rejected",
                   "message": "The admitted owner connection is unavailable.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repository-custody/requests/{request_id}/attachment-note": {
+      "get": {
+        "tags": [
+          "Repository Custody"
+        ],
+        "summary": "Read a private original Proposal attachment note",
+        "description": "Requires the authenticated Console and original verified operator, exact completed custody request, Proposal and immutable provider repository.",
+        "operationId": "readRepositoryAttachmentNote",
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "proposal_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^idea-[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "provider_repository_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact retained note. Private and uncached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema_version",
+                    "request_id",
+                    "proposal_id",
+                    "provider_repository_id",
+                    "note"
+                  ],
+                  "properties": {
+                    "schema_version": {
+                      "const": 1
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "proposal_id": {
+                      "type": "string"
+                    },
+                    "provider_repository_id": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 12,
+                      "maxLength": 4096
+                    }
+                  }
+                },
+                "example": {
+                  "schema_version": 1,
+                  "request_id": "repository-custody-request:link-example-001",
+                  "proposal_id": "idea-851",
+                  "provider_repository_id": "123456789",
+                  "note": "Use the reviewed source repository for this Proposal."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid exact selector.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryCustodyErrorV1"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator attribution was not admitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryCustodyErrorV1"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No original note is available for this selection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryCustodyErrorV1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The owner could not read private state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryCustodyErrorV1"
+                }
+              }
+            }
+          }
+        },
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "repository-custody"
+      }
+    },
+    "/v1/proposals/{proposal_id}/repository-readiness": {
+      "post": {
+        "tags": [
+          "Proposal Workflow"
+        ],
+        "summary": "Check whether the selected repository can satisfy the current Proposal route",
+        "description": "Explicit operator preflight for the exact pending gate. Reuses the normal owner readiness evaluation and route policy without recording a Proposal decision or applying handoff.",
+        "operationId": "checkProposalRepositoryReadiness",
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "description": "Canonical Proposal identifier such as idea-851.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Accepted Proposal version and exact retained repository custody evidence.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "source",
+                  "custody_request_id",
+                  "custody_receipt_ref"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "record_ref",
+                      "record_version",
+                      "status"
+                    ],
+                    "properties": {
+                      "record_ref": {
+                        "type": "string"
+                      },
+                      "record_version": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "const": "accepted"
+                      }
+                    }
+                  },
+                  "custody_request_id": {
+                    "type": "string"
+                  },
+                  "custody_receipt_ref": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "uri",
+                      "digest"
+                    ],
+                    "properties": {
+                      "uri": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "source": {
+                  "record_ref": "openproject://work_packages/851",
+                  "record_version": "version-17",
+                  "status": "accepted"
+                },
+                "custody_request_id": "repository-custody-request:todo",
+                "custody_receipt_ref": {
+                  "uri": "oos://receipts/repository-custody/todo.json",
+                  "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "This exact selection passed current owner readiness.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema_version",
+                    "ready",
+                    "proposal_id",
+                    "record_version",
+                    "custody_request_id",
+                    "custody_receipt_ref"
+                  ],
+                  "properties": {
+                    "schema_version": {
+                      "const": 1
+                    },
+                    "ready": {
+                      "const": true
+                    },
+                    "proposal_id": {
+                      "type": "string"
+                    },
+                    "record_version": {
+                      "type": "string"
+                    },
+                    "custody_request_id": {
+                      "type": "string"
+                    },
+                    "custody_receipt_ref": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "uri",
+                        "digest"
+                      ],
+                      "properties": {
+                        "uri": {
+                          "type": "string"
+                        },
+                        "digest": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "schema_version": 1,
+                  "ready": true,
+                  "proposal_id": "idea-851",
+                  "record_version": "version-17",
+                  "custody_request_id": "repository-custody-request:todo",
+                  "custody_receipt_ref": {
+                    "uri": "oos://receipts/repository-custody/todo.json",
+                    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/IdeaNotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceNotConfiguredError"
+          }
+        },
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "proposal-workflow",
+        "x-oos-workflow-family": "proposal"
+      }
+    },
+    "/v1/repository-owner-bootstrap/controls-readiness": {
+      "post": {
+        "tags": [
+          "Repository Owner Bootstrap"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "repository-owner-bootstrap",
+        "operationId": "ownerBootstrapCheckControls",
+        "summary": "Verify current completed source controls for an onboarding review",
+        "description": "Uses the exact recorded custody and source-only authority to recheck the existing owner proof and current main. Creates no setup, checkout or registration.",
+        "requestBody": {
+          "required": true,
+          "description": "Exact repository owner and successful custody request used in onboarding.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "owner_repo",
+                  "custody_request_id"
+                ],
+                "properties": {
+                  "owner_repo": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                  },
+                  "custody_request_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,255}$"
+                  }
+                }
+              },
+              "example": {
+                "owner_repo": "example-owner-source",
+                "custody_request_id": "custody:documentation-example"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The exact selected source controls are ready for review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema_version",
+                    "owner_repo",
+                    "custody_request_id",
+                    "ready"
+                  ],
+                  "properties": {
+                    "schema_version": {
+                      "const": 1
+                    },
+                    "owner_repo": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    },
+                    "custody_request_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,255}$"
+                    },
+                    "ready": {
+                      "const": true
+                    }
+                  }
+                },
+                "example": {
+                  "schema_version": 1,
+                  "owner_repo": "example-owner-source",
+                  "custody_request_id": "custody:documentation-example",
+                  "ready": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
                   "details": null
                 }
               }

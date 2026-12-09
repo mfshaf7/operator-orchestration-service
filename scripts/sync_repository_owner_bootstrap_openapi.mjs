@@ -151,6 +151,18 @@ const post = (name, schema, example, output = "OwnerBootstrapProjection", result
     content: { "application/json": { schema: ref(schema), example } } }, responses: responses(output, result, status) });
 const paths = {
   "/v1/repository-owner-bootstrap/preparations": { post: { ...post("Prepare", "OwnerBootstrapPreparationInput", input, "OwnerBootstrapPreparation", preparation), parameters: [] } },
+  "/v1/repository-owner-bootstrap/controls-readiness": { post: {
+    ...common, operationId: "ownerBootstrapCheckControls", summary: "Verify current completed source controls for an onboarding review",
+    description: "Uses the exact recorded custody and source-only authority to recheck the existing owner proof and current main. Creates no setup, checkout or registration.",
+    requestBody: { required: true, description: "Exact repository owner and successful custody request used in onboarding.", content: { "application/json": { schema: {
+      type: "object", additionalProperties: false, required: ["owner_repo", "custody_request_id"],
+      properties: { owner_repo: owner, custody_request_id: id },
+    }, example: { owner_repo: ownerName, custody_request_id: input.custody_request_id } } } },
+    responses: { ...errors, 200: { description: "The exact selected source controls are ready for review.", content: { "application/json": { schema: {
+      type: "object", additionalProperties: false, required: ["schema_version", "owner_repo", "custody_request_id", "ready"],
+      properties: { schema_version: { const: 1 }, owner_repo: owner, custody_request_id: id, ready: { const: true } },
+    }, example: { schema_version: 1, owner_repo: ownerName, custody_request_id: input.custody_request_id, ready: true } } } } },
+  } },
   "/v1/repository-owner-bootstrap/requests": {
     post: { ...post("Create", "OwnerBootstrapRequest", request, "OwnerBootstrapProjection", projection, "201"), parameters: [] },
     get: { ...common, operationId: "ownerBootstrapList", summary: "List caller-bound bootstrap metadata and original pending owner request", description: "No source payloads, checkout or credentials are loaded or created by this bounded read.",

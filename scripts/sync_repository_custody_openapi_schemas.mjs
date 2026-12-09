@@ -275,7 +275,12 @@ synchronized = upsertOpenApiPath(synchronized, "/v1/repository-custody/requests"
     requestBody: {
       required: true,
       description: "Exact canonical repository-custody request with action-specific target data plus operator approval, policy, credential-binding, and correlation references.",
-      content: { "application/json": { schema: { $ref: "#/components/schemas/RepositoryCustodyRequestV1" }, example: sample.request } },
+      content: { "application/json": { schema: { oneOf: [
+        { $ref: "#/components/schemas/RepositoryCustodyRequestV1" },
+        { type: "object", additionalProperties: false, required: ["request", "attachment_note"], properties: {
+          request: { $ref: "#/components/schemas/RepositoryCustodyRequestV1" }, attachment_note: { type: "string", minLength: 12, maxLength: 4096 },
+        } },
+      ] }, example: sample.request } },
     },
     responses: {
       200: {
@@ -323,6 +328,28 @@ synchronized = upsertOpenApiPath(synchronized, "/v1/repository-custody/requests/
   },
 });
 
+synchronized = upsertPlainOpenApiPath(synchronized, "/v1/repository-custody/requests/{request_id}/attachment-note", { get: {
+  tags: ["Repository Custody"], summary: "Read a private original Proposal attachment note",
+  description: "Requires the authenticated Console and original verified operator, exact completed custody request, Proposal and immutable provider repository.",
+  operationId: "readRepositoryAttachmentNote", security,
+  parameters: [
+    { name: "request_id", in: "path", required: true, schema: { type: "string" } },
+    { name: "proposal_id", in: "query", required: true, schema: { type: "string", pattern: "^idea-[1-9][0-9]*$" } },
+    { name: "provider_repository_id", in: "query", required: true, schema: { type: "string", pattern: "^[1-9][0-9]*$" } },
+  ],
+  responses: {
+    200: { description: "Exact retained note. Private and uncached.", content: { "application/json": { schema: {
+      type: "object", additionalProperties: false, required: ["schema_version", "request_id", "proposal_id", "provider_repository_id", "note"],
+      properties: { schema_version: { const: 1 }, request_id: { type: "string" }, proposal_id: { type: "string" },
+        provider_repository_id: { type: "string" }, note: { type: "string", minLength: 12, maxLength: 4096 } },
+    }, example: { schema_version: 1, request_id: sample.result.request.request_id, proposal_id: "idea-851",
+      provider_repository_id: "123456789", note: "Use the reviewed source repository for this Proposal." } } } },
+    400: errorResponse("Invalid exact selector."), 403: errorResponse("Operator attribution was not admitted."),
+    404: errorResponse("No original note is available for this selection."), 503: errorResponse("The owner could not read private state."),
+  },
+  "x-oos-owner": "operator-orchestration-service", "x-oos-primary-caller": "governance-operations-console",
+  "x-oos-surface": "operator-facing", "x-oos-workflow-family": "repository-custody",
+} });
 synchronized = upsertOpenApiComponent(synchronized, "RepositoryProviderLookupV1", {
   type:"object",additionalProperties:false,
   required:["schema_version","provider","provider_host","provider_repository_id","owner","name","canonical_url","visibility","provider_lifecycle_state","observed_at"],
