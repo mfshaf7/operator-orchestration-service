@@ -65,7 +65,8 @@
             "work-design-blocker",
             "refinement-blocker",
             "definition-design",
-            "execution-architecture"
+            "execution-architecture",
+            "runtime-diagnostics"
           ]
         },
         "subject_ref": {

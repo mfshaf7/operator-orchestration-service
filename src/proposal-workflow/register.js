@@ -3,7 +3,13 @@ import { HttpError } from "../errors.js";
 
 const PAGE_SIZE = 25;
 const SCAN_PAGES = 4;
-const STATUSES = new Set(["all", "captured", "triaged", "parked", "done", "retired", "ready-to-route", "waiting-on-repository", "waiting-on-source"]);
+const RECORD_STATUSES = ["captured", "triaged", "parked", "done", "retired", "ready-to-route", "waiting-on-repository", "waiting-on-source"];
+const STATUS_GROUPS = {
+  "non-retired": RECORD_STATUSES.filter(status => status !== "retired"),
+  review: ["captured", "triaged", "ready-to-route"],
+  waiting: ["waiting-on-repository", "waiting-on-source"],
+};
+const STATUSES = new Set(["all", ...RECORD_STATUSES, ...Object.keys(STATUS_GROUPS)]);
 const INGRESS = new Set(["all", "console", "agent", "api", "system"]);
 const invalid = () => new HttpError(400, "proposal_register_query_invalid", "Select valid Proposal search, filters and continuation.");
 const changed = () => new HttpError(409, "proposal_register_changed", "The proposal list changed. Refresh the first page before continuing.");
@@ -33,9 +39,10 @@ function stateOf(p, deliveryLink) {
   return p.route?.source_custody.repository_gate_state === "pending" || p.repository_resolution_history_pending === true
     ? "waiting-on-repository" : "ready-to-route";
 }
-function matches(p, link, selector) {
-  const status = stateOf(p, link);
-  if (selector.status !== "all" && status !== selector.status || selector.ingress !== "all" && p.source.ingress !== selector.ingress) return false;
+function matches(p, status, selector) {
+  const matchesStatus = selector.status === "all" ||
+    (STATUS_GROUPS[selector.status]?.includes(status) ?? status === selector.status);
+  if (!matchesStatus || selector.ingress !== "all" && p.source.ingress !== selector.ingress) return false;
   if (!selector.query) return true;
   return [p.proposal_id, p.record_ref, p.title, p.body, p.record_version, p.source.ingress, "Workspace Proposals", p.route?.target,
     p.route?.rationale, p.route?.source_custody.owner, p.route?.source_custody.source_ref, p.route?.source_custody.rationale,
@@ -50,10 +57,17 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord 
   return async function readRegister({ cursor = null, view = null, ...input } = {}) {
     const selector = selectorOf(input);
     const overview = view === "overview";
-    if (view !== null && (!overview || selector.query || selector.status !== "all" || selector.ingress !== "all")) throw invalid();
-    const cursorScope = overview ? { ...selector, view } : selector;
+    const summary = view === "summary";
+    if (view !== null && !overview && !summary || (overview || summary) && selector.status !== "all" ||
+        overview && (selector.query || selector.ingress !== "all")) throw invalid();
+    const cursorScope = view ? { ...selector, view } : selector;
     const position = cursorOf(cursor, cursorScope), records = [];
+    const counts = summary ? Object.fromEntries(RECORD_STATUSES.map(status => [status, 0])) : null;
     let { page, index, total, anchor } = position;
+    const result = next_cursor => ({
+      schema_version: 1, workflow_id: "proposal-register", selector, records,
+      source_total: total, next_cursor, ...(counts ? { counts } : {}),
+    });
     for (let scanned = 0; scanned < SCAN_PAGES; scanned++) {
       const source = await openProjectClient.listIdeas({ limit: PAGE_SIZE, offset: page });
       if (!source || !Array.isArray(source.items) || source.items.length > PAGE_SIZE || source.limit !== PAGE_SIZE || source.offset !== page ||
@@ -77,20 +91,27 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord 
           source: { ...projected.source, context_ref: {}, native_ref: {} } } : projected;
         const deliveryLink = !overview && projection.delivery_ref ? { recordRef: projection.delivery_ref, status: delivery?.get(projection.delivery_ref) ?? null,
           observedAt, sourceState: delivery?.has(projection.delivery_ref) ? "current" : "unavailable" } : undefined;
-        if (!matches(projection, deliveryLink, selector)) continue;
+        const status = stateOf(projection, deliveryLink);
+        if (!matches(projection, status, selector)) continue;
+        if (counts) {
+          if (projection.projection_state === "current" && projection.delivery_ref &&
+              projection.status !== "implemented" && !deliveryLink?.status) {
+            throw new HttpError(502, "proposal_summary_source_unavailable", "Delivery status could not be confirmed for the Proposal counts.");
+          }
+          counts[status]++;
+          continue;
+        }
         records.push({ creationKnown:typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)), createdAt: row.createdAt ?? projection.updated_at, projection, ...(deliveryLink ? { deliveryLink } : {}), summaryOnly: true,
           history: { schema_version: 1, proposal_id: projection.proposal_id, record_version: projection.record_version, events: [], next_cursor: null } });
         if (records.length === PAGE_SIZE) {
           const nextIndex = index + 1, more = (page - 1) * PAGE_SIZE + nextIndex < total;
-          return { schema_version: 1, workflow_id: "proposal-register", selector, records, source_total: total,
-            next_cursor: more ? encodeCursor({ page: nextIndex === PAGE_SIZE ? page + 1 : page, index: nextIndex % PAGE_SIZE, total,
-              anchor: nextIndex === PAGE_SIZE ? null : row.ideaId }, cursorScope) : null };
+          return result(more ? encodeCursor({ page: nextIndex === PAGE_SIZE ? page + 1 : page, index: nextIndex % PAGE_SIZE, total,
+            anchor: nextIndex === PAGE_SIZE ? null : row.ideaId }, cursorScope) : null);
         }
       }
       page++; index = 0; anchor = null;
-      if ((page - 1) * PAGE_SIZE >= total) return { schema_version: 1, workflow_id: "proposal-register", selector, records, source_total: total, next_cursor: null };
+      if ((page - 1) * PAGE_SIZE >= total) return result(null);
     }
-    return { schema_version: 1, workflow_id: "proposal-register", selector, records, source_total: total,
-      next_cursor: encodeCursor({ page, index: 0, total, anchor: null }, cursorScope) };
+    return result(encodeCursor({ page, index: 0, total, anchor: null }, cursorScope));
   };
 }

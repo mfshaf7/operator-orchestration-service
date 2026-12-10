@@ -121,7 +121,7 @@ registerPath.get.parameters=[
  {in:"query",name:"status",required:false,description:"Read-only workflow posture filter; not a lifecycle mutation.",schema:{...registerSchema.properties.selector.properties.status,type:"string",default:"all"}},
  {in:"query",name:"ingress",required:false,description:"Filter the recorded source kind.",schema:{...registerSchema.properties.selector.properties.ingress,type:"string",default:"all"}},
  {in:"query",name:"cursor",required:false,description:"Continuation for the same view, search and filters. A changed inventory requires refresh.",schema:{type:"string",maxLength:600}},
- {in:"query",name:"view",required:false,description:"overview reads attention and handoff metadata. Use the default unfiltered selection for this view.",schema:{type:"string",enum:["overview"]}},
+ {in:"query",name:"view",required:false,description:"overview reads unfiltered attention and handoff metadata. summary returns additive status counts for the search and ingress scope with status set to all. Read each summary continuation before showing a complete count.",schema:{type:"string",enum:["overview","summary"]}},
 ];
 registerPath.get.responses["200"].content["application/json"]={schema:{$ref:"#/components/schemas/ProposalRegisterV1"},example:registerSchema.example};
 synchronized=upsertOpenApiPath(synchronized,"/v1/proposals/register",addConsoleSourceProjectionMedia(registerPath,"get"));

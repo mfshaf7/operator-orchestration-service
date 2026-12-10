@@ -28,10 +28,10 @@
   "files": {
     "cgg-projection-request.schema.json": "0cea4c81111db8ec5bb61ab757fceef19ec83a33b57038b6f9eeecd854cb8881",
     "cgg-projection-result.schema.json": "45f22dd3d32cefeb20910ec9fc4857ecd336f27196c1ab101020baeefc578c0b",
-    "invocation-request.schema.json": "49fd06c8b91a99bad055d02f1fcbf39459db2231deab1d5ee984c72b5c07ad6b",
+    "invocation-request.schema.json": "924773ad1d0bd64628e10cc1ac3ec7d98aafbf545df5d2dbeef6f34a32e8749d",
     "model-response.schema.json": "5b5059e02b48d1403b13bce15f1a9829d7d3c7f4450690e5f0871d6212ea0b60",
     "session-projection.schema.json": "d5866929bfd857f9fd6a2facf0a7e3f21ee76926f97750aad2e4acd256418647",
     "session-request.schema.json": "5b69ae17d29e93e9b9416bf7b3d22c1219efe60395bcdc5e34d1ccdeb7c7a1a5",
-    "activity-page.schema.json": "6fcd622c861424efaf6c45601602c77f0111742d040faf88b1d661c9bdfcc65f"
+    "activity-page.schema.json": "42c4a2d17cef1787e426b821e447f15a71062c125919c7d6949b6682773806e4"
   }
 }

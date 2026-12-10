@@ -7,7 +7,7 @@ import { orchestrationAdvisorCapabilities } from "../src/orchestration/catalog.j
 
 test("every current draft/editor role has a source-owned work guide; unknown roles cannot inherit accidental generic instructions", () => {
   const expected = ["proposal-triage", "proposal-disposition", "prototype-candidate", "prototype-baseline", "work-design-context", "work-design-tree",
-    "refinement-metadata", "execution-tree", "work-design-blocker", "refinement-blocker", "definition-design", "source-editor", "execution-architecture"];
+    "refinement-metadata", "execution-tree", "work-design-blocker", "refinement-blocker", "definition-design", "source-editor", "execution-architecture", "runtime-diagnostics"];
   assert.deepEqual([...advisorWorkRoles].sort(), expected.sort());
   for (const role of expected) {
     const guide = advisorWorkInstruction(role);

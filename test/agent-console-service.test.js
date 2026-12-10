@@ -658,3 +658,39 @@ test("AI activity task identity is bound to the durable invocation and its repla
     input: { ...request, activity: { kind: "proposal-triage", subject_ref: "idea-1401" } } }), /different input/);
   assert.equal(calls.length, 2);
 });
+
+test("System Health troubleshooting selects its own governed task and rejects an editable scope", async () => {
+  const scope = { role: "runtime-diagnostics", ref: "system-temporal-frontend", sourceRef: "console://system-health/temporal-frontend",
+    sourceRevision: "observed-1", readOnly: true, fields: [], context: "The workload is ready; worker connectivity is unverified." };
+  const task = { kind: "runtime-diagnostics", subject_ref: scope.ref };
+  const requestFor = (selected = scope, activity = task) => invocationRequest({
+    prompt: "Why is my workflow waiting?", activity,
+    candidate: { ...candidate(JSON.stringify({ operator_draft: selected })), scope: "page", source_mode: "source-projected", source_ref: scope.sourceRef },
+  });
+  const text = "Confirmed\nOne Temporal instance is ready.\n\nUnknown\nWorker connectivity.\n\nCheck next\nInspect the worker for the original run.";
+  const active = await harness({ gatewayClient: { async invoke(request) {
+    assert.equal(request.task.kind, "runtime_diagnostics");
+    assert.match(request.input.task_instruction, /Confirmed, Unknown, and Check next/);
+    assert.match(request.input.task_instruction, /intent answer or clarify/);
+    assert.doesNotMatch(request.input.task_instruction, /board_patch|tree_patch/);
+    return gatewayFor(request, { output: { text, draft_reply: { intent: "answer", message: text, edits: [] } } });
+  } } });
+  await createSession(active.service);
+  const result = (await invoke(active.service, requestFor())).latest_invocation;
+  assert.equal(result.state, "completed");
+  assert.equal(result.model.effective_selection.task, "agent-console-assistant-v1/runtime_diagnostics");
+  assert.equal(JSON.parse(result.result.text).message, text);
+
+  for (const request of [
+    requestFor({ ...scope, readOnly: false }),
+    { ...requestFor(), candidate: { ...requestFor().candidate, source_ref: "console://system-health/vault" } },
+    requestFor(scope, { kind: "assistant-response", subject_ref: scope.ref }),
+  ]) {
+    let modelCalls = 0;
+    const failure = await harness({ gatewayClient: { async invoke(input) { modelCalls++; return gatewayFor(input); } } });
+    await createSession(failure.service);
+    const rejected = (await invoke(failure.service, request)).latest_invocation;
+    assert.equal(rejected.failure.code, "agent_console_diagnostics_scope_invalid");
+    assert.equal(modelCalls, 0);
+  }
+});

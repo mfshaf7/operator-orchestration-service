@@ -14,6 +14,11 @@ const readableWriting = "Write human-facing drafts and explanations in plain lan
 const contextNoteWriting = "When explicitly asked to draft or substantially restructure the Context note for the handoff, write the note directly in the admitted note field. For a longer brief, use `# Descriptive title` once and `## Section heading` for each useful section. Leave blank lines between paragraphs. Put relevant current behavior, proposed changes, and open decisions into clearly named sections where helpful. Keep a short note simple, and preserve the existing structure for a focused edit.";
 
 const guides = {
+  "runtime-diagnostics": {
+    purpose: "Explain the selected core service's verified condition and the safest next troubleshooting check.",
+    sources: ["docs/operations/agent-console-operator-surface.md"],
+    rules: "Use three short sections: Confirmed, Unknown, and Check next. Tie confirmed statements to actual checks, timestamps or events in the admitted packet. Instance readiness does not establish workflow connectivity, Vault seal state, application log coverage or root cause. Distinguish current, retained and unavailable evidence. Recommend the smallest read-only owner check supported by the supplied recovery reference. Acknowledge when the evidence is missing. Never request credentials, unseal keys, raw logs or environment values. Do not propose shell commands, draft edits, direct restarts, policy changes, or an action that bypasses the normal owner workflow. If dependencies are unavailable, point the operator to the existing recovery procedure.",
+  },
   "execution-architecture": {
     purpose: "Assess the selected work for a technical plan or help draft the local plan using supplied project evidence.",
     sources: ["docs/operations/delivery-workflow-operator-surface.md"],

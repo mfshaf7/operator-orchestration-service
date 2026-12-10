@@ -43,7 +43,10 @@
             "retired",
             "ready-to-route",
             "waiting-on-repository",
-            "waiting-on-source"
+            "waiting-on-source",
+            "non-retired",
+            "review",
+            "waiting"
           ]
         },
         "ingress": {
@@ -142,6 +145,55 @@
           "pattern": "^[A-Za-z0-9_-]+$"
         }
       ]
+    },
+    "counts": {
+      "description": "Status counts for this source window. Continue until next_cursor is null to obtain the complete search and ingress scope. Summary windows return no records.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "captured",
+        "triaged",
+        "parked",
+        "done",
+        "retired",
+        "ready-to-route",
+        "waiting-on-repository",
+        "waiting-on-source"
+      ],
+      "properties": {
+        "captured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "triaged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retired": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ready-to-route": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waiting-on-repository": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waiting-on-source": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   },
   "example": {
