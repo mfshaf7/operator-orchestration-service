@@ -46,6 +46,15 @@ only exact candidate-page IDs and existing project/type/root constraints;
 unavailable metadata stays explicit, and denied metadata access fails closed.
 The register never opens every Proposal journal or expands Delivery child trees.
 
+The Review filter includes captured, triaged and ready-to-route. Waiting
+includes waiting-on-repository and waiting-on-source. The non-retired filter
+excludes the same retired records omitted from the Proposal total.
+`view=summary` returns status counts and no rows for the current search and
+ingress. Continue with the same selection until the cursor is null, then add
+the counts across windows. The summary uses the same recorded status
+classification as the register. A failed linked Delivery read leaves the
+count unavailable when retirement cannot be confirmed.
+
 Records have `summaryOnly: true` and an empty history placeholder. This means
 history is unloaded, not that it has no events. Open the exact selected source
 with `GET /v1/proposals/{proposal_id}/projection?include_history=true` before

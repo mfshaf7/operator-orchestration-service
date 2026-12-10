@@ -172,23 +172,37 @@ function assertContextProjection(record, request, projected, projection, context
   return projection;
 }
 
-function gatewayRequest(record, request, projection) {
+function invocationModel(request) {
+  const scope = nativeAdvisorScopeFromCandidate(request.candidate);
+  const diagnostics = request.activity?.kind === "runtime-diagnostics";
+  if (!diagnostics && scope?.role !== "runtime-diagnostics") return MODEL;
+  if (!diagnostics || scope?.role !== "runtime-diagnostics" || scope.readOnly !== true || scope.fields.length !== 0 ||
+      !/^system-(openproject|oos-api|wgcf-api|cgg-api|temporal-frontend|vault)$/.test(scope.ref) ||
+      request.activity.subject_ref !== scope.ref || request.candidate.scope !== "page" ||
+      request.candidate.source_ref !== `console://system-health/${scope.ref.slice(7)}` ||
+      request.candidate.source_mode !== "source-projected") {
+    throw agentConsoleError("diagnostics_scope_invalid", "Troubleshooting requires a read-only supported component.", 422);
+  }
+  return { ...MODEL, task_kind: "runtime_diagnostics" };
+}
+
+function gatewayRequest(record, request, projection, modelContract) {
   return {
-    profile_id: MODEL.profile_id,
+    profile_id: modelContract.profile_id,
     caller_identity: {
-      caller_id: MODEL.caller_id,
+      caller_id: modelContract.caller_id,
       caller_repo: "operator-orchestration-service",
       caller_workflow: "agent-console",
       decision_or_correlation_id: request.correlation_id,
-      requested_profile_id: MODEL.profile_id,
+      requested_profile_id: modelContract.profile_id,
     },
     operator_identity: { operator_id: record.request.operator_id },
     task: {
-      kind: MODEL.task_kind,
-      contract_ref: MODEL.contract_ref,
-      version: MODEL.contract_version,
+      kind: modelContract.task_kind,
+      contract_ref: modelContract.contract_ref,
+      version: modelContract.contract_version,
     },
-    provider_output_schema_ref: MODEL.provider_output_schema_ref,
+    provider_output_schema_ref: modelContract.provider_output_schema_ref,
     input: {
       task_instruction: "Answer the operator request using only the admitted model-safe packet. Do not authorize or execute workspace mutations. " +
         advisorWorkInstruction(nativeAdvisorScopeFromCandidate(request.candidate)?.role ?? null) + "\n" + nativeAdvisorInstruction,
@@ -210,18 +224,18 @@ function gatewayRequest(record, request, projection) {
   };
 }
 
-function assertGatewayResult(request, response, projection) {
+function assertGatewayResult(request, response, projection, modelContract) {
   const generatedAt = Date.parse(response?.generated_at ?? "");
   if (
     response?.policy_decision !== "allow" ||
     response?.policy_status !== "active" ||
-    response?.profile_id !== MODEL.profile_id ||
+    response?.profile_id !== modelContract.profile_id ||
     response?.decision_id !== request.correlation_id ||
-    response?.caller_id !== MODEL.caller_id ||
+    response?.caller_id !== modelContract.caller_id ||
     response?.invocation_path !== "governed-ai-gateway" ||
-    response?.task?.kind !== MODEL.task_kind ||
-    response?.task?.contract_ref !== MODEL.contract_ref ||
-    response?.task?.version !== MODEL.contract_version ||
+    response?.task?.kind !== modelContract.task_kind ||
+    response?.task?.contract_ref !== modelContract.contract_ref ||
+    response?.task?.version !== modelContract.contract_version ||
     !Number.isFinite(generatedAt) ||
     generatedAt < Date.parse(projection.timeline.projected_at) ||
     !response?.output ||
@@ -442,6 +456,7 @@ export function createAgentConsoleService({
       let failure = null;
       let terminalState = "completed";
       try {
+        const modelContract = invocationModel(request);
         const projected = assertAgentConsoleContract(
           "cgg-projection-request.schema.json",
           contextRequest(reservation.record, request),
@@ -461,14 +476,15 @@ export function createAgentConsoleService({
         };
         const response = assertGatewayResult(
           request,
-          await gatewayClient.invoke(gatewayRequest(reservation.record, request, projection), { signal }),
+          await gatewayClient.invoke(gatewayRequest(reservation.record, request, projection, modelContract), { signal }),
           projection,
+          modelContract,
         );
         model = {
           profile_id: response.profile_id,
           binding_selection_ref: response.binding_selection_ref,
           audit_ref: response.audit_ref,
-          ...selectionEvidence(response, { profileId: MODEL.profile_id, taskKind: MODEL.task_kind }),
+          ...selectionEvidence(response, { profileId: modelContract.profile_id, taskKind: modelContract.task_kind }),
         };
         modelGeneratedAt = response.generated_at;
         result = structuredClone(response.output);

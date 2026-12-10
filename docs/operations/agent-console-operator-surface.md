@@ -298,3 +298,13 @@ JSON; `OOS_REPOSITORY_PROVISIONING_TOKEN_FILE` and
 `OOS_REPOSITORY_LIFECYCLE_TOKEN_FILE` to their separate installation tokens.
 These paths come only from Platform, never browser input. If no file path is
 configured, the existing environment-only adapter remains supported.
+
+### System Health troubleshooting
+
+The Console's **Troubleshoot** action uses the existing Agent Console session
+and CGG admission with the `runtime_diagnostics` model routing task. The
+operator selects a supported service and asks a question. Console's server
+supplies only scoped Platform observations, bounded event codes and owner
+recovery guidance. OOS requires a read-only scope, a matching component
+reference and an answer or clarification without edits. Recovery procedures
+remain available in the Console if the assistant path is unavailable.

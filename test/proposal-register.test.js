@@ -9,7 +9,7 @@ function fixture(count=61, changes={}) {
     async listProposalActivities(){throw new Error("Register opened history");},async getIdea(){throw new Error("Register fetched individual record");},
     async listPrototypeDeliveryApplicationTargets({recordIds}){calls.push(["linked",recordIds]);return recordIds.map(id=>({recordId:id,recordRef:`openproject://work_packages/${id}`,status:"retired"}));}};
   const read=createProposalRegisterReader({openProjectClient:client,projectRecord:row=>({schema_version:1,proposal_id:row.ideaId,record_ref:row.recordRef,title:row.title,body:row.body,updated_at:row.createdAt,record_version:"version-1",projection_state:"current",status:row.status,
-    delivery_ref:row.deliveryRef,source:{ingress:row.ingress??"console"},route:null,handoff:{state:"not-requested"}})});
+    delivery_ref:row.deliveryRef,source:{ingress:row.ingress??"console"},route:row.route??null,handoff:{state:"not-requested"}})});
   return {read,rows,calls,client};
 }
 test("register reads one collection page, no record history, then continues without an inventory ceiling",async()=>{
@@ -40,6 +40,44 @@ test("overview retains the handoff source reference without loading Delivery or 
  const next=await h.read({view:"overview",cursor:first.next_cursor});
  assert.equal(next.records.length,1);
  assert.equal(next.next_cursor,null);
+});
+test("summary continues across the backlog and counts the same grouped states as the register", async () => {
+  const h = fixture(126);
+  h.rows[1].status = "triaged";
+  h.rows[2].status = "parked";
+  h.rows[100].status = "accepted";
+  h.rows[101].status = "accepted";
+  h.rows[101].route = { source_custody: { repository_gate_state: "pending" } };
+  h.rows[122].status = "accepted";
+  h.rows[122].deliveryRef = "openproject://work_packages/901";
+  const first = await h.read({ view: "summary", query: "useful" });
+  assert.equal(first.records.length, 0);
+  assert.equal(first.counts["waiting-on-repository"], 0);
+  assert.equal(h.calls.length, 4);
+  await assert.rejects(h.read({ query: "useful", cursor: first.next_cursor }), { code: "proposal_register_query_invalid" });
+  const last = await h.read({ view: "summary", query: "useful", cursor: first.next_cursor });
+  assert.equal(last.next_cursor, null);
+  assert.equal(last.counts["waiting-on-repository"], 1);
+  assert.equal(last.counts.retired, 1);
+  const counts = Object.fromEntries(Object.keys(first.counts).map(status => [status, first.counts[status] + last.counts[status]]));
+  for (const [status, expected] of [
+    ["review", counts.captured + counts.triaged + counts["ready-to-route"]],
+    ["waiting", counts["waiting-on-repository"] + counts["waiting-on-source"]],
+    ["non-retired", 126 - counts.retired],
+  ]) {
+    let cursor = null, found = 0;
+    do {
+      const page = await h.read({ query: "useful", status, cursor });
+      found += page.records.length;
+      cursor = page.next_cursor;
+    } while (cursor);
+    assert.equal(found, expected);
+  }
+});
+test("summary cannot count linked Proposal retirement when the Delivery read fails", async () => {
+  const h = fixture(1, { status: "accepted", deliveryRef: "openproject://work_packages/901" });
+  h.client.listPrototypeDeliveryApplicationTargets = async () => { throw new Error("Offline"); };
+  await assert.rejects(h.read({ view: "summary" }), { code: "proposal_summary_source_unavailable" });
 });
 test("native malformed page metadata fails closed",async()=>{
  const h=fixture();h.client.listIdeas=async()=>({items:[],total:61,limit:25,offset:1});await assert.rejects(h.read(),error=>error.code==="proposal_register_source_invalid");
