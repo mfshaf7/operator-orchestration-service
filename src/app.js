@@ -4244,8 +4244,24 @@ async function handleModelOperations({ action, config, modelOperationsService, r
       }
       result = await modelOperationsService.registry({ ...options, includeHealth: url.searchParams.get("include_health") === "true" });
     }
+    else if (action === "configuration") {
+      if (url.search || !/^(0|[1-9][0-9]*)$/.test(requestId)) {
+        throw new HttpError(400, "model_operations_invalid_input", "Choose one retained revision.");
+      }
+      result = await modelOperationsService.configuration({ ...options, revision: Number(requestId) });
+    }
     else if (action === "catalogue") result = await modelOperationsService.catalogue({ ...options, backendId: url.searchParams.get("backend_id"), model: url.searchParams.get("model") });
-    else if (action === "list") result = await modelOperationsService.list({ ...options, cursor: url.searchParams.get("cursor"), limit: url.searchParams.has("limit") ? parsePositiveInteger(url.searchParams.get("limit"), "limit", { max: 100 }) : 50 });
+    else if (action === "list") {
+      const query = url.searchParams;
+      if ([...query.keys()].some(key => !["cursor", "limit", "q", "state"].includes(key) || query.getAll(key).length > 1)) {
+        throw new HttpError(400, "model_operations_invalid_input", "The operation history query is invalid.");
+      }
+      result = await modelOperationsService.list({
+        ...options, cursor: query.get("cursor"),
+        limit: query.has("limit") ? parsePositiveInteger(query.get("limit"), "limit", { max: 100 }) : 50,
+        q: query.get("q") ?? "", state: query.get("state"),
+      });
+    }
     else if (action === "read") result = await modelOperationsService.get(options);
     else if (action === "connections") result = await modelOperationsService.connections(options);
     else if (action === "connectionOperation") result = await modelOperationsService.connectionOperation(options);
@@ -4301,6 +4317,10 @@ async function handleModelProfileRequest({
       operatorId: modelProfileOperatorId(request),
     }));
   } else if (action === "list") {
+    const query = url.searchParams;
+    if ([...query.keys()].some(key => !["cursor", "limit", "view", "q", "review_state", "fulfillment_state"].includes(key) || query.getAll(key).length > 1)) {
+      throw new HttpError(400, "model_profile_list_invalid", "The request history query is invalid.");
+    }
     const cursor = url.searchParams.get("cursor");
     const rawLimit = url.searchParams.get("limit");
     const limit = rawLimit === null
@@ -4311,6 +4331,9 @@ async function handleModelProfileRequest({
       cursor,
       limit,
       view: url.searchParams.get("view") ?? "full",
+      q: query.get("q") ?? "",
+      reviewState: query.get("review_state"),
+      implementationState: query.get("fulfillment_state"),
     }));
   } else if (action === "read") {
     const result = await modelProfileRequestService.get({ callerId: caller.id, requestId });
@@ -6135,6 +6158,7 @@ export function createApp({
       if (url.pathname.startsWith("/v1/model-operations/")) {
         let action = null, requestId;
         if (request.method === "GET" && url.pathname === "/v1/model-operations/registry") action = "registry";
+        else if (request.method === "GET" && /^\/v1\/model-operations\/configuration\/[^/]+$/.test(url.pathname)) { action = "configuration"; requestId = url.pathname.split("/")[4]; }
         else if (request.method === "GET" && url.pathname === "/v1/model-operations/catalogue") action = "catalogue";
         else if (request.method === "GET" && url.pathname === "/v1/model-operations/requests") action = "list";
         else if (request.method === "POST" && url.pathname === "/v1/model-operations/requests") action = "create";

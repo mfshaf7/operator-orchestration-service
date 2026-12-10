@@ -202,6 +202,29 @@ test("model operations HTTP API binds reads and writes, routes progress, and doe
   assert.equal((await invoke(app, { url: "/v1/model-operations/requests?limit=1" })).body.requests.length, 1);
 });
 
+test("operation history searches the operator's full collection before paging", async t => {
+  const { service } = await fixture(t);
+  for (const [index, backend] of ["other-provider", "search-provider", "search-provider", "search-provider"].entries()) {
+    const caller = index === 3 ? "other" : callerId;
+    await service.create({ callerId: caller, operatorId,
+      input: request("case:" + index, { input: { backend_id: backend }, expected_configuration_revision: index }) });
+    await service.idle();
+  }
+  const config = loadConfig({ CALLER_ALLOWED_IDS: callerId, CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [callerId]: "console-secret" }) });
+  const app = createApp({ config, modelOperationsService: service });
+  const prefix = "/v1/model-operations/requests?limit=1&q=SEARCH-PROVIDER&state=completed";
+  const first = await invoke(app, { url: prefix });
+  assert.equal(first.code, 200);
+  assert.deepEqual(first.body.requests.map(row => row.request_id), ["case:1"]);
+  const second = await invoke(app, { url: prefix + "&cursor=" + encodeURIComponent(first.body.next_cursor) });
+  assert.deepEqual(second.body.requests.map(row => row.request_id), ["case:2"]);
+  assert.equal(second.body.next_cursor, null);
+  assert.deepEqual((await service.list({ ...identity, q: "search-provider", state: "cancelled" })).requests, []);
+  for (const query of ["state=invalid", "q=search&q=other", "q=" + "x".repeat(161)]) {
+    assert.equal((await invoke(app, { url: "/v1/model-operations/requests?" + query })).code, 400);
+  }
+});
+
 test("runtime is disabled by default and commissioning does not accept another profile or missing authority bindings", () => {
   assert.equal(loadConfig({}).modelOperations.enabled, false);
   assert.equal(createModelOperationsRuntime({ config: loadConfig({}).modelOperations }), null);
@@ -328,4 +351,23 @@ test("permission-profile assignment has an exact operation receipt and consisten
  const selection={revision:1,configuration_digest:'sha256:'+'a'.repeat(64),task:'profile/task',policy_profile_id:'restricted',selection_ref:'ai-routing-selection:'+'b'.repeat(64),attempts:[{backend_id:'local',model:'sample',effort:null,outcome:'suggestion-produced'}]};
  assert.equal(selectionEvidence({effective_selection:selection,output:{}},{profileId:'profile',taskKind:'task'}).effective_selection.policy_profile_id,'restricted');
  assert.throws(()=>selectionEvidence({effective_selection:{...selection,policy_profile_id:'not valid / input'},output:{}},{profileId:'profile',taskKind:'task'}));
+});
+
+test("routing readback is retained only for the exact owner revision and digest", async t => {
+  const platform = owner();
+  const describe = platform.backends.bind(platform);
+  const snapshot = await platform.configuration();
+  const routing = { configuration_revision: snapshot.revision, configuration_digest: snapshot.digest,
+    tasks: { "profile/task": { source_task: null, parent_task: null } } };
+  platform.backends = async () => ({ ...await describe(), routing });
+  const { service } = await fixture(t, platform);
+  assert.deepEqual((await service.registry(identity)).routing, routing);
+  routing.tasks["profile/task"].source_task = "different/task";
+  await assert.rejects(() => service.registry(identity), { statusCode: 502 });
+  routing.tasks["profile/task"].source_task = null;
+  routing.configuration_revision++;
+  assert.equal((await service.registry(identity)).routing, undefined);
+  assert.equal((await service.configuration({ ...identity, revision: 0 })).digest, snapshot.digest);
+  await assert.rejects(() => service.configuration({ ...identity, revision: -1 }), { statusCode: 400 });
+  await assert.rejects(() => service.configuration({ ...identity, operatorId: "operator:other", revision: 0 }), { statusCode: 403 });
 });

@@ -14,6 +14,16 @@ before operating proof. Existing Model Profile Requests remain the procedure for
 new or changed purpose, caller, data or output permissions; they are not a
 per-model registration queue.
 
+## History search and recovery
+
+Profile request lists accept a bounded name or reference search with review and
+implementation filters. Model operation lists accept a bounded model, connection
+identifier or reference search with an outcome filter. Both apply filters to the
+authenticated caller's permitted records before taking the next bounded page.
+The exact-original read remains the source for review, operation recovery and
+receipt evidence. An ordinary read failure can retry the same page. A changed
+page position requires a fresh first page.
+
 ## Experimental API connections
 
 Epic1363 extends the existing service with named Claude API, DeepSeek API and
@@ -200,3 +210,13 @@ configurations keep the base profile until an explicit selection. See
 [Purpose profile requests](model-profile-request-operator-surface.md#explicit-capability-profile-selection-and-revision-recovery)
 for creation, reviewed policy changes and recovery. The staged extension still
 requires exact source/composition acceptance before operating qualification.
+
+### Routing source and retained settings
+
+The registry carries the Platform-resolved routing source when the owner
+projection matches the current configuration revision and digest. Routing
+evidence is discarded if a concurrent change makes the reads disagree.
+The Console can read one retained revision at
+`GET /v1/model-operations/configuration/{revision}` to compare its settings
+with the current configuration before requesting restoration. This read
+uses the same caller and operator binding and never writes provider state.

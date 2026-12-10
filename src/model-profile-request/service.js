@@ -1,4 +1,5 @@
 import {reviewDecision,decisionReference} from './decisions.js';
+import { implementationStates, isHistorySearch, matchesHistorySearch, reviewStates } from "../model-history-search.js";
 import {
   assertModelProfileContract,
   assertModelProfileLifecycleContract,
@@ -446,13 +447,19 @@ export function createModelProfileRequestService({
       if(!record || record.owner_caller_id!==callerId && !(fulfillmentCallerIds.has(callerId)&&record.review_state==='approved'))throw modelProfileRequestError('not_found','Model-profile request was not found.',404);
       return project(record);
     },
-    async list({ callerId, cursor = null, limit = 50, view = "full" }) {
+    async list({ callerId, cursor = null, limit = 50, view = "full", q = "", reviewState = null, implementationState = null }) {
       if (!["full", "summary"].includes(view) || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
-          cursor !== null && (typeof cursor !== "string" || cursor.length > 240)) {
-        throw modelProfileRequestError("list_invalid", "Select a supported request view, cursor and page size.", 400);
+          cursor !== null && (typeof cursor !== "string" || cursor.length > 240) ||
+          !isHistorySearch(q) || reviewState !== null && !reviewStates.includes(reviewState) ||
+          implementationState !== null && !implementationStates.includes(implementationState)) {
+        throw modelProfileRequestError("list_invalid", "Select a supported search, filter, cursor and page size.", 400);
       }
+      const query = q.trim().toLowerCase();
       const records = (await store.list({ summary: view === "summary" }))
         .filter((record) => record.owner_caller_id === callerId)
+        .filter((record) => matchesHistorySearch(query, record.request.profile_intent.display_name, record.request.request_id) &&
+          (reviewState === null || record.review_state === reviewState) &&
+          (implementationState === null || record.fulfillment_state === implementationState))
         .filter((record) => !cursor || record.request.request_id > cursor)
         .sort((left, right) => left.request.request_id === right.request.request_id ? 0 : left.request.request_id < right.request.request_id ? -1 : 1);
       const page = records.slice(0, limit);

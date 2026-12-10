@@ -108,7 +108,11 @@ export function assertConfiguration(value, expectedRevision = null) {
   return value;
 }
 export function assertBackends(value) {
-  if (!object(value) || !["backends,tasks", "backends,health,tasks", "backends,capabilities,tasks", "backends,capabilities,health,tasks"].includes(Object.keys(value).sort().join(",")) || !Array.isArray(value.tasks) || !value.tasks.every(x => text(x, 300)) || !Array.isArray(value.backends)) invalidOwner();
+  const required = ["backends", "tasks"];
+  const optional = ["capabilities", "health", "routing"];
+  if (!object(value) || required.some(key => !Object.hasOwn(value, key)) ||
+      Object.keys(value).some(key => !required.includes(key) && !optional.includes(key)) ||
+      !Array.isArray(value.tasks) || !value.tasks.every(x => text(x, 300)) || !Array.isArray(value.backends)) invalidOwner();
   if (Object.hasOwn(value, "capabilities")) assertCapabilities(value.capabilities);
   for (const backend of value.backends) {
     const api = ["claude-api", "deepseek-api", "glm-api"].includes(backend?.provider);
@@ -120,6 +124,24 @@ export function assertBackends(value) {
         typeof backend.account_login_supported !== "boolean" || backend.availability !== "not-probed") invalidOwner();
     if (api && (backend.experimental !== true || backend.qualification !== "real-account-verification-pending" ||
         backend.catalogue_supported !== (backend.provider !== "glm-api") || backend.verification_max_tokens !== 4096)) invalidOwner();
+  }
+  return value;
+}
+export function readRoutingProjection(value, tasks, configuration) {
+  if (value === undefined) return undefined;
+  if (!object(value) || Object.keys(value).sort().join(",") !== "configuration_digest,configuration_revision,tasks" ||
+      !integer(value.configuration_revision) || !SHA.test(value.configuration_digest) || !object(value.tasks)) invalidOwner();
+  // A configuration edit between the two owner reads invalidates this projection.
+  if (value.configuration_revision !== configuration.revision || value.configuration_digest !== configuration.digest) return undefined;
+  const taskSet = new Set(tasks), overrides = configuration.configuration.overrides;
+  if (Object.keys(value.tasks).length !== taskSet.size) invalidOwner();
+  for (const task of taskSet) {
+    const entry = Object.hasOwn(value.tasks, task) && value.tasks[task];
+    if (!object(entry) || Object.keys(entry).sort().join(",") !== "parent_task,source_task" ||
+        !(entry.parent_task === null || text(entry.parent_task, 300) && entry.parent_task !== task)) invalidOwner();
+    const source = Object.hasOwn(overrides, task) ? task :
+      entry.parent_task && Object.hasOwn(overrides, entry.parent_task) ? entry.parent_task : null;
+    if (entry.source_task !== source) invalidOwner();
   }
   return value;
 }
