@@ -671,6 +671,8 @@ test("System Health troubleshooting selects its own governed task and rejects an
   const active = await harness({ gatewayClient: { async invoke(request) {
     assert.equal(request.task.kind, "runtime_diagnostics");
     assert.match(request.input.task_instruction, /Confirmed, Unknown, and Check next/);
+    assert.match(request.input.task_instruction, /intent answer or clarify/);
+    assert.doesNotMatch(request.input.task_instruction, /board_patch|tree_patch/);
     return gatewayFor(request, { output: { text, draft_reply: { intent: "answer", message: text, edits: [] } } });
   } } });
   await createSession(active.service);

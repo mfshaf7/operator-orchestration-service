@@ -43,6 +43,8 @@ admission and model dispatch. Reject editable fields and mismatched
 references. The operator starts each request. The route grants no recovery
 commands or approval authority. Operational details pass through existing
 bounded context admission and are excluded from the activity projection.
+Use the read-only reply instructions for this task. Diagram and tree edit
+instructions consumed local model context even for a short service question.
 
 Provide Proposal status counts over the complete selected register and
 allow a bounded count-only read. Keep the search and proposal source
