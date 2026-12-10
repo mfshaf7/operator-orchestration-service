@@ -439,6 +439,29 @@ async function invoke(app, {
   return { code, body: output ? JSON.parse(output) : null };
 }
 
+test("profile request search and both status filters are applied before paging", async t => {
+  const { service } = await fixture(t);
+  for (const [suffix, displayName] of [["a", "Earlier request"], ["b", "Planning assistant"], ["c", "Planning reviewer"]]) {
+    const input = request({ request_id: "model-profile-request:" + suffix, idempotency_key: "filter-" + suffix });
+    input.profile_intent.display_name = displayName;
+    await service.create({ callerId: consoleCaller, operatorId, input });
+  }
+  const config = loadConfig({ CALLER_ALLOWED_IDS: consoleCaller, CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [consoleCaller]: "console-secret" }) });
+  const app = createApp({ config, modelProfileRequestService: service });
+  const prefix = "/v1/model-profile-requests?view=summary&limit=1&q=PLANNING&review_state=draft&fulfillment_state=not-started";
+  const first = await invoke(app, { url: prefix });
+  assert.equal(first.code, 200);
+  assert.deepEqual(first.body.requests.map(row => row.display_name), ["Planning assistant"]);
+  const second = await invoke(app, { url: prefix + "&cursor=" + encodeURIComponent(first.body.next_cursor) });
+  assert.deepEqual(second.body.requests.map(row => row.display_name), ["Planning reviewer"]);
+  assert.equal(second.body.next_cursor, null);
+  assert.deepEqual((await service.list({ callerId: "other", q: "planning" })).requests, []);
+  assert.deepEqual((await service.list({ callerId: consoleCaller, q: "planning", implementationState: "failed" })).requests, []);
+  for (const query of ["q=planning&q=review", "review_state=invalid", "q=" + "x".repeat(161)]) {
+    assert.equal((await invoke(app, { url: "/v1/model-profile-requests?" + query })).code, 400);
+  }
+});
+
 test("automatic setup HTTP routes keep authenticated caller/operator binding",async()=>{
  const calls=[],service={options:async value=>{calls.push(value);return{schema_version:1,workflows:[]};},submitPrepared:async value=>{calls.push(value);return{request_id:value.input.request_id};}};
  const config=loadConfig({CALLER_ALLOWED_IDS:consoleCaller,CALLER_AUTH_SECRETS_JSON:JSON.stringify({[consoleCaller]:"console-secret"})});const app=createApp({config,modelProfileRequestService:service});

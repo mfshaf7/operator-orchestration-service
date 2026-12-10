@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { reviewStates, implementationStates } from "../src/model-history-search.js";
 
 import {
   addConsoleSourceProjectionMedia,
@@ -223,6 +224,9 @@ source = upsertOpenApiPath(source, "/v1/model-profile-requests", {
     description: "Returns bounded caller-owned projections; it does not expose requests owned by another caller.",
     parameters: [
       { name: "cursor", in: "query", schema: { type: "string" } },
+      { name: "q", in: "query", schema: { type: "string", maxLength: 160 }, description: "Case-insensitive search by request name or reference." },
+      { name: "review_state", in: "query", schema: { type: "string", enum: reviewStates } },
+      { name: "fulfillment_state", in: "query", schema: { type: "string", enum: implementationStates } },
       { name: "view", in: "query", schema: { type: "string", enum: ["full", "summary"], default: "full" }, description: "Summary pages omit request context, receipts and event bodies; select the original request for current mutation evidence." },
       { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 50 } },
     ],

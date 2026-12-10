@@ -20707,6 +20707,44 @@
             }
           },
           {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "description": "Case-insensitive search by request name or reference."
+          },
+          {
+            "name": "review_state",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "submitted",
+                "under-review",
+                "changes-required",
+                "approved",
+                "rejected",
+                "withdrawn"
+              ]
+            }
+          },
+          {
+            "name": "fulfillment_state",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "not-started",
+                "implementing",
+                "applied",
+                "failed"
+              ]
+            }
+          },
+          {
             "name": "view",
             "in": "query",
             "schema": {
@@ -33071,6 +33109,35 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,180}$"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "description": "Case-insensitive search by model, connection identifier or operation reference."
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "running",
+                "awaiting-account",
+                "retryable",
+                "unknown",
+                "blocked",
+                "completed",
+                "cancelled",
+                "rejected"
+              ]
+            }
           }
         ],
         "responses": {
@@ -43275,6 +43342,103 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/model-operations/configuration/{revision}": {
+      "get": {
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-surface": "model-operations",
+        "x-oos-workflow-family": "model-operations",
+        "x-oos-primary-caller": "governance-operations-console",
+        "tags": [
+          "Model Operations"
+        ],
+        "operationId": "readModelConfigurationRevision",
+        "summary": "Read one retained model configuration for restoration review",
+        "description": "Platform owns model-management effects. OOS authenticates and retains exact operator intent, owner evidence and recovery. Source availability does not commission runtime.",
+        "parameters": [
+          {
+            "name": "x-oos-operator-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "revision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the business state and authoritative next action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelOperationsConfiguration"
+                },
+                "example": {
+                  "revision": 0,
+                  "current_revision": 0,
+                  "digest": "sha256:f2a5b1f6f96c528d3655fb4aebb84468b7197740bc281edf7edaffa215389640",
+                  "configuration": {
+                    "backends": {},
+                    "models": {},
+                    "default": null,
+                    "overrides": {}
+                  },
+                  "history": [
+                    {
+                      "revision": 0,
+                      "digest": "sha256:f2a5b1f6f96c528d3655fb4aebb84468b7197740bc281edf7edaffa215389640"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
+          },
+          "401": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
+          },
+          "403": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
+          },
+          "404": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
+          },
+          "409": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
+          },
+          "413": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
+          },
+          "500": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
+          },
+          "502": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
+          },
+          "503": {
+            "description": "Bounded authorization, validation, conflict, integrity or availability failure."
           }
         }
       }
@@ -98517,6 +98681,9 @@
           "configuration"
         ],
         "properties": {
+          "routing": {
+            "$ref": "#/components/schemas/ModelOperationsRoutingProjection"
+          },
           "capabilities": {
             "type": "array",
             "items": {
@@ -108679,6 +108846,62 @@
               "renewal-required",
               "scope-changed"
             ]
+          }
+        }
+      },
+      "ModelOperationsRoutingProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "configuration_revision",
+          "configuration_digest",
+          "tasks"
+        ],
+        "properties": {
+          "configuration_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "configuration_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "tasks": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "source_task",
+                "parent_task"
+              ],
+              "properties": {
+                "source_task": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "parent_task": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
           }
         }
       }

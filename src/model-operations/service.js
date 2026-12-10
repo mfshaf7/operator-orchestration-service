@@ -1,9 +1,10 @@
 import {
-  assertBackends, assertProviderHealth, assertCatalogue, assertConfiguration, assertControl, assertLogin,
+  assertBackends, readRoutingProjection, assertProviderHealth, assertCatalogue, assertConfiguration, assertControl, assertLogin,
   assertOwnerReceipt, assertRequest, digest, fail, identifier, TERMINAL,
 } from "./contracts.js";
 import { ModelOwnerError } from "./platform-client.js";
 import { createConnectionOperations } from "./connections.js";
+import { isHistorySearch, matchesHistorySearch, operationStates } from "../model-history-search.js";
 
 const RETRYABLE = new Set(["provider-unavailable", "provider-busy", "login-busy", "management-credential-unavailable"]);
 const LOGIN_TERMINAL = new Set(["connected", "cancelled", "failed", "interrupted"]);
@@ -163,7 +164,9 @@ export function createModelOperationsService({ store, platform, operatorBindings
       const backends = assertBackends(await platform.backends({ operatorId }));
       const configuration = assertConfiguration(await platform.configuration({ operatorId }));
       for (const backend of backends.backends) backend.registered = Object.hasOwn(configuration.configuration.backends, backend.backend_id);
-      const { health: observedHealth, ...registry } = backends;
+      const { health: observedHealth, routing: observedRouting, ...registry } = backends;
+      const routing = readRoutingProjection(observedRouting, registry.tasks, configuration);
+      if (routing) registry.routing = routing;
       if (registry.capabilities) for (const capability of registry.capabilities) {
         capability.selected_profile_id = configuration.configuration.profile_assignments?.[capability.capability_id] ?? capability.capability_id;
         if (!capability.profiles.some(profile => profile.profile_id === capability.selected_profile_id)) throw fail("owner_response_invalid", "The selected permission profile is absent from the current capability catalog.", 502);
@@ -175,6 +178,11 @@ export function createModelOperationsService({ store, platform, operatorBindings
       // Observations cannot make owner configuration unavailable or authorize
       // an invocation. A concurrent configuration edit invalidates this check.
       return { schema_version: 1, ...registry, health, configuration };
+    },
+    async configuration({ callerId, operatorId, revision }) {
+      bind(callerId, operatorId);
+      if (!Number.isSafeInteger(revision) || revision < 0) throw fail("invalid_input", "Choose one retained revision.", 400);
+      return assertConfiguration(await platform.configuration({ operatorId, revision }), revision);
     },
     async catalogue({ callerId, operatorId, backendId, model = null }) {
       bind(callerId, operatorId); identifier(backendId, "Backend");
@@ -216,14 +224,19 @@ export function createModelOperationsService({ store, platform, operatorBindings
     async get({ callerId, operatorId, requestId }) {
       return refreshLogin(own(await store.get(identifier(requestId)), callerId, operatorId));
     },
-    async list({ callerId, operatorId, limit = 50, cursor = null }) {
+    async list({ callerId, operatorId, limit = 50, cursor = null, q = "", state = null }) {
       bind(callerId, operatorId);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw fail("invalid_input", "List limit must be between one and 100.", 400);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !isHistorySearch(q) ||
+        state !== null && !operationStates.includes(state)) throw fail("invalid_input", "Select a supported search, outcome and page size.", 400);
+      const query = q.trim().toLowerCase();
       const records = (await store.list()).filter(r => r.caller_id === callerId && r.operator_id === operatorId).sort((a, b) => a.request.request_id.localeCompare(b.request.request_id));
       const start = cursor === null ? 0 : records.findIndex(r => r.request.request_id === cursor) + 1;
       if (cursor !== null && start === 0) throw fail("invalid_input", "The list cursor is not in this caller's records.", 400);
-      const page = records.slice(start, start + limit);
-      return { requests: page.map(view), next_cursor: records.length > start + limit ? page.at(-1).request.request_id : null };
+      const matches = records.slice(start).filter(({ request, state: outcome }) =>
+        (state === null || state === outcome) &&
+        matchesHistorySearch(query, request.request_id, request.input.model, request.input.backend_id));
+      const page = matches.slice(0, limit);
+      return { requests: page.map(view), next_cursor: matches.length > limit ? page.at(-1).request.request_id : null };
     },
     async control({ callerId, operatorId, requestId, input }) {
       bind(callerId, operatorId); assertControl(input);

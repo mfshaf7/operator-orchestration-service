@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { upsertOpenApiComponent, upsertOpenApiPath } from "./openapi_component_sync_tools.mjs";
 import { digest } from "../src/model-operations/contracts.js";
 import { API_PRESETS, CONNECTION_ACTIONS } from "../src/model-operations/connections.js";
+import { operationStates } from "../src/model-history-search.js";
 
 const file = new URL("../docs/api/openapi.json", import.meta.url);
 const original = readFileSync(file, "utf8"); let source = original;
@@ -89,7 +90,9 @@ const components = {
     next_action: { enum: ["await-progress", "complete-account-sign-in", "retry-or-cancel", "reconcile-original-operation", "review-owner-evidence", "complete", "refresh-and-create-corrected-request"] } }),
   Capability: object({capability_id: {...string,maxLength:128}, name:string, purpose:string, selected_profile_id:{...string,maxLength:128},
     profiles:array(object({profile_id:{...string,maxLength:128},name:{...string,maxLength:160},state:{enum:["active","suspended","retired","exception"]},selectable:{type:"boolean"}}),{minItems:1,maxItems:128})}),
-  Registry: object({ capabilities: array(ref("Capability"),{maxItems:128}), schema_version: { const: 1 }, tasks: array(string), backends: array(ref("Backend")), configuration: ref("Configuration"), health: ref("ProviderHealth") }, ["schema_version", "tasks", "backends", "configuration"]),
+  RoutingProjection: object({ configuration_revision: integer, configuration_digest: hash,
+    tasks: map(object({ source_task: nullable(string), parent_task: nullable(string) })) }),
+  Registry: object({ routing: ref("RoutingProjection"), capabilities: array(ref("Capability"),{maxItems:128}), schema_version: { const: 1 }, tasks: array(string), backends: array(ref("Backend")), configuration: ref("Configuration"), health: ref("ProviderHealth") }, ["schema_version", "tasks", "backends", "configuration"]),
   Catalogue: object({ backend_id: string, models: array(object({ model: string, supported_efforts: nullable(array(effort, { minItems: 1 })), model_digest: nullable(string), runtime_version: nullable({ ...string, maxLength: 2048 }) })) }),
   List: object({ requests: array(ref("Projection"), { maxItems: 100 }), next_cursor: nullable(id) }),
 };
@@ -136,9 +139,15 @@ function operation(name, summary, responseName, example, { parameters = [], body
 }
 const routes = {
   "/v1/model-operations/registry": { get: operation("readModelOperationsRegistry", "Read admitted backends and revisioned configuration", "Registry", { schema_version: 1, tasks: [], backends: [], configuration: snapshot }, { parameters: [query("include_health", { type: "boolean" })] }) },
+  "/v1/model-operations/configuration/{revision}": { get: operation("readModelConfigurationRevision", "Read one retained model configuration for restoration review", "Configuration", snapshot,
+    { parameters: [{ name: "revision", in: "path", required: true, schema: { type: "integer", minimum: 0 } }] }) },
   "/v1/model-operations/catalogue": { get: operation("readModelOperationsCatalogue", "Discover admitted provider models and native effort metadata", "Catalogue", { backend_id: "local", models: [] }, { parameters: [query("backend_id", string, true), query("model", string)] }) },
   "/v1/model-operations/requests": {
-    get: operation("listModelOperations", "List caller-owned model operations", "List", { requests: [queued], next_cursor: null }, { parameters: [query("limit", { type: "integer", minimum: 1, maximum: 100 }), query("cursor", id)] }),
+    get: operation("listModelOperations", "List caller-owned model operations", "List", { requests: [queued], next_cursor: null }, {
+      parameters: [query("limit", { type: "integer", minimum: 1, maximum: 100 }), query("cursor", id),
+        { ...query("q", { type: "string", maxLength: 160 }), description: "Case-insensitive search by model, connection identifier or operation reference." },
+        query("state", { type: "string", enum: operationStates })],
+    }),
     post: operation("createModelOperation", "Submit or replay immutable model-management intent", "Projection", queued, { body: { name: "Request", example: input }, status: 202 }),
   },
   "/v1/model-operations/requests/{request_id}": { get: operation("readModelOperation", "Read actual owner progress and safe next action", "Projection", queued, { parameters: [requestId] }) },
