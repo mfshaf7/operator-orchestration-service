@@ -2920,18 +2920,21 @@ export function createOpenProjectClient({
     return headers;
   };
 
-  async function currentDeliveryStatusFilter() {
+  async function deliveryStatusFilter(names, operator) {
     const response = await executeRequestWithRetry(joinUrl(config.baseUrl, "/api/v3/statuses"), {
       method: "GET", headers: requestHeaders(),
     }, { retries: 1 });
     const payload = await readJson(response);
     if (!response.ok) throw mapOpenProjectError(response.status, payload);
-    const excluded = ["done", "parked", "retired"].map(name => payload?._embedded?.elements?.find(status => status.name === name)?.id);
-    if (excluded.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(excluded).size !== excluded.length) {
-      throw new OpenProjectError("backend_contract_drift", "Current Delivery status scope is unavailable.", 502, "delivery_scope_status_missing");
+    const ids = names.map(name => payload?._embedded?.elements?.find(status => status.name === name)?.id);
+    if (ids.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length) {
+      throw new OpenProjectError("backend_contract_drift", "Delivery status scope is unavailable.", 502, "delivery_scope_status_missing");
     }
-    return { status: { operator: "!", values: excluded.map(String) } };
+    return { status: { operator, values: ids.map(String) } };
   }
+
+  const currentDeliveryStatusFilter = () => deliveryStatusFilter(["done", "parked", "retired"], "!");
+  const operatingDeliveryStatusFilter = () => deliveryStatusFilter(["done", "retired"], "!");
 
   async function getProjectPayload(projectIdentifier) {
     let response;
@@ -3432,16 +3435,19 @@ export function createOpenProjectClient({
 
   async function listProjectWorkPackages(
     projectIdentifier,
-    { filters = null, includeAllStatuses = false, pageSize = 100 } = {},
+    { filters = null, includeAllStatuses = false, pageSize = 100, maxRecords = null } = {},
   ) {
     const items = [];
     let offset = 1;
+    let expectedTotal = null;
+    let lastStatusReadId = 0;
 
     while (true) {
       const params = new URLSearchParams({
         offset: String(offset),
         pageSize: String(pageSize),
       });
+      if (maxRecords !== null) params.set("sortBy", JSON.stringify([["id", "asc"]]));
       if (filters) {
         params.set("filters", JSON.stringify(filters));
       } else if (includeAllStatuses) {
@@ -3493,6 +3499,20 @@ export function createOpenProjectClient({
         typeof responsePayload?.total === "number"
           ? responsePayload.total
           : items.length;
+      if (maxRecords !== null) {
+        if (!Number.isSafeInteger(responsePayload?.total) || total < 0 || total > maxRecords ||
+            expectedTotal !== null && expectedTotal !== total || responsePayload?.offset !== offset ||
+            count !== elements.length || items.length > total || count === 0 && items.length < total) {
+          throw new OpenProjectError("backend_contract_drift", "Delivery package status coverage could not be verified.", 502, "delivery_summary_coverage");
+        }
+        expectedTotal = total;
+        for (const row of elements) {
+          if (!Number.isSafeInteger(row?.id) || row.id <= lastStatusReadId) {
+            throw new OpenProjectError("backend_contract_drift", "Delivery packages changed during the status read.", 502, "delivery_summary_coverage");
+          }
+          lastStatusReadId = row.id;
+        }
+      }
       if (items.length >= total || count === 0) {
         break;
       }
@@ -4316,21 +4336,21 @@ function deliveryBlockerRecordActive(blockerValues) {
       }
     };
 
-    mergeMap(buildCustomFieldSchemaMap(await getWorkPackageFormPayload(initiativeRecordId)));
-
     const parentHref = `/api/v3/work_packages/${initiativeRecordId}`;
-    const baseCreateForm = await getProjectWorkPackageFormPayload(
-      config.deliveryProjectIdentifier,
-      {
-        _links: {
-          parent: {
-            href: parentHref,
-          },
-        },
-      },
-    );
-
-    for (const typeName of [
+    const parent = { href: parentHref };
+    const [initiativeForm, baseCreateForm] = await Promise.all([
+      getWorkPackageFormPayload(initiativeRecordId),
+      getProjectWorkPackageFormPayload(config.deliveryProjectIdentifier, { _links: { parent } }),
+    ]);
+    mergeMap(buildCustomFieldSchemaMap(initiativeForm));
+    const allowed = await buildAllowedValueLinkMap({
+      baseUrl: config.baseUrl,
+      executeRequest: executeRequestWithRetry,
+      fieldNames: ["type"],
+      formPayload: baseCreateForm,
+      requestHeaders,
+    });
+    const types = [
       "Feature",
       "Milestone",
       "PI Objective",
@@ -4338,39 +4358,13 @@ function deliveryBlockerRecordActive(blockerValues) {
       "User story",
       "Defect",
       "Task",
-    ]) {
-      try {
-        const resolvedType = await resolveAllowedValueLink({
-          baseUrl: config.baseUrl,
-          executeRequest: executeRequestWithRetry,
-          fieldLabel: "type",
-          fieldNames: ["type"],
-          formPayload: baseCreateForm,
-          requestHeaders,
-          value: typeName,
-        });
-        const formPayload = await getProjectWorkPackageFormPayload(
-          config.deliveryProjectIdentifier,
-          {
-            _links: {
-              parent: {
-                href: parentHref,
-              },
-              type: resolvedType,
-            },
-          },
-        );
-        mergeMap(buildCustomFieldSchemaMap(formPayload));
-      } catch (error) {
-        if (
-          error instanceof OpenProjectError &&
-          error.errorClass === "backend_contract_drift" &&
-          error.details === "missing_allowed_value_link"
-        ) {
-          continue;
-        }
-        throw error;
-      }
+    ].map(name => allowed.get(name.toLowerCase())).filter(Boolean);
+    // Keep schema precedence deterministic even when admitted form reads overlap.
+    for (let offset = 0; offset < types.length; offset += 4) {
+      const forms = await Promise.all(types.slice(offset, offset + 4).map(type =>
+        getProjectWorkPackageFormPayload(config.deliveryProjectIdentifier, { _links: { parent, type } }),
+      ));
+      for (const form of forms) mergeMap(buildCustomFieldSchemaMap(form));
     }
 
     return merged;
@@ -6954,14 +6948,17 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       }
     },
 
-    async listDeliveryRegisterPage({ limit = 25, page = 1, scope = "history", search = "", recordId = null, includeOverviewMetadata = false } = {}) {
+    async listDeliveryRegisterPage({ limit = 25, page = 1, scope = "history", search = "", recordId = null, includeOverviewMetadata = false, summaryOnly = false, status = null } = {}) {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50 || !Number.isSafeInteger(page) || page < 1 || page > 100000 ||
-          !["current", "history"].includes(scope) || typeof search !== "string" || search.length > 200 ||
-          (recordId !== null && (!Number.isSafeInteger(recordId) || recordId < 1))) {
+          !["current", "history", "operating"].includes(scope) || typeof search !== "string" || search.length > 200 ||
+          (recordId !== null && (!Number.isSafeInteger(recordId) || recordId < 1)) ||
+          status !== null && (!summaryOnly || !["new", "ready", "in-progress", "blocked", "done", "parked", "retired"].includes(status))) {
         throw new TypeError("Invalid Delivery register page.");
       }
       const filters = [{ type: { operator: "=", values: [String(config.deliveryTopLevelTypeId)] } }];
       if (scope === "current") filters.push(await currentDeliveryStatusFilter());
+      if (scope === "operating") filters.push(await operatingDeliveryStatusFilter());
+      if (status !== null) filters.push(await deliveryStatusFilter([status], "="));
       const id = recordId ?? (/^(?:delivery-)?[1-9][0-9]*$/.test(search) ? Number(search.replace("delivery-", "")) : null);
       if (id) filters.push({ id: { operator: "=", values: [String(id)] } });
       else if (search.trim()) filters.push({ subject: { operator: "~", values: [search.trim()] } });
@@ -6973,25 +6970,31 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
           !Number.isSafeInteger(payload.total) || !Number.isSafeInteger(payload.pageSize) || payload.pageSize < 1) {
         throw new OpenProjectError("backend_contract_drift", "Delivery page metadata is invalid.", 502, "delivery_page_invalid");
       }
-      if(includeOverviewMetadata && (limit>25||payload.offset!==page||payload.pageSize!==limit||payload.count!==payload._embedded.elements.length||
+      if((includeOverviewMetadata || summaryOnly) && (limit>25||payload.offset!==page||payload.pageSize!==limit||payload.count!==payload._embedded.elements.length||
         payload._embedded.elements.some((row,index,rows)=>!Number.isSafeInteger(row.id)||row.id<1||index>0&&row.id<=rows[index-1].id)))throw new OpenProjectError("backend_contract_drift","Delivery register continuation metadata is invalid.",502,"delivery_page_invalid");
       // The native Parent filter does not admit an empty-parent query. Retain
       // explicit local root/type checks; never label the candidate total as a
       // verified top-level package count. Each request still reads one page.
       const roots = payload._embedded.elements.filter(item => !parseWorkPackageIdFromHref(item?._links?.parent?.href) && workPackageTypeName(item) === "Epic");
       let fieldMap = null;
-      if (roots.length) fieldMap = buildDeliveryInitiativeFieldEntryMap(await getWorkPackageFormPayload(roots[0].id, roots[0].lockVersion));
+      if (roots.length && !summaryOnly) fieldMap = buildDeliveryInitiativeFieldEntryMap(await getWorkPackageFormPayload(roots[0].id, roots[0].lockVersion));
       return { targets: roots.map(item => {
+          if (summaryOnly) return {
+            recordId: item.id,
+            recordRef: `openproject://work_packages/${item.id}`,
+            title: item.subject,
+            status: item._links?.status?.title ?? item.status,
+          };
           const target=mapWorkPackageToPrototypeDeliveryTarget(config,item,fieldMap);
           if(!includeOverviewMetadata)return target;
           const metadata=mapWorkPackageToDeliveryInitiative(config,item,fieldMap);
           return {...target,overview:{target_pi:metadata.targetPi,architecture_anchor_ref:metadata.architectureAnchorRef,required_upstream_ref:metadata.requiredUpstreamRef,initiative_family:metadata.initiativeFamily,lineage_role:metadata.lineageRole}};
         }),
         page: { number: page, has_more: page * payload.pageSize < payload.total,
-          ...(includeOverviewMetadata?{total:payload.total,anchor:payload._embedded.elements.map(row=>row.id).join(",")}:{}), }, scope };
+          ...((includeOverviewMetadata || summaryOnly) ? {total:payload.total,anchor:payload._embedded.elements.map(row=>row.id).join(",")}:{}), }, scope };
     },
 
-    async listPrototypeDeliveryApplicationTargets({ includeOverviewMetadata = false, recordIds = null, currentOnly = false } = {}) {
+    async listPrototypeDeliveryApplicationTargets({ includeOverviewMetadata = false, recordIds = null, currentOnly = false, operatingOnly = false, retainedOnly = false, statusOnly = false } = {}) {
       if (recordIds !== null && (!Array.isArray(recordIds) || recordIds.length > 100 || recordIds.some(id => !Number.isSafeInteger(id) || id < 1))) throw new TypeError("Invalid scoped Delivery identifiers.");
       if (recordIds?.length === 0) return [];
       const filters = [];
@@ -7000,6 +7003,8 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       }
       if (recordIds) filters.push({ id: { operator: "=", values: recordIds.map(String) } });
       if (currentOnly) filters.push(await currentDeliveryStatusFilter());
+      else if (operatingOnly) filters.push(await operatingDeliveryStatusFilter());
+      else if (retainedOnly) filters.push(await deliveryStatusFilter(["done", "retired"], "="));
       const payloads = (await listProjectWorkPackages(
         config.deliveryProjectIdentifier,
         {
@@ -7008,12 +7013,18 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
           // descendant in ART. Explicit filters retain closed/inactive work;
           // local type and parent checks below remain authoritative.
           filters: filters.length ? filters : null,
+          ...(statusOnly ? { maxRecords: 8192 } : {}),
         },
       )).filter(
         (payload) =>
           !parseWorkPackageIdFromHref(payload?._links?.parent?.href) &&
           workPackageTypeName(payload) === "Epic",
       );
+      if (statusOnly) return payloads.map(payload => ({
+        recordId: payload.id,
+        recordRef: `openproject://work_packages/${payload.id}`,
+        status: payload._links?.status?.title ?? payload.status,
+      }));
       let fieldMap = null;
       if (payloads.length > 0) {
         const seed = typeof payloads[0].lockVersion === "number"
@@ -9931,6 +9942,8 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       dueDate,
       estimatedWork,
       executionClassification,
+      expectedTargetPi,
+      expectedStatus,
       iteration,
       nfrCategory,
       ownerRepo,
@@ -9942,6 +9955,7 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       recordId,
       remainingWork,
       requireUnstartedRepositoryCorrection = false,
+      reviewedPICarryover = false,
       responsibleLogin,
       riskDisposition,
       riskOwner,
@@ -9984,6 +9998,11 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       const currentTargetPi = normalizeStringValue(
         readCustomField(currentPayload, config.deliveryCustomFieldTargetPiId),
       );
+      const reviewedAssignmentMatches = expectedTargetPi !== undefined && currentTargetPi === expectedTargetPi &&
+        currentStatus.trim().toLowerCase() === expectedStatus;
+      if (expectedTargetPi !== undefined && !reviewedAssignmentMatches) {
+        throw new OpenProjectError("update_conflict", "The reviewed PI assignment or work status changed.", 409, "delivery_pi_carryover_changed");
+      }
       const formPayload = await getWorkPackageFormPayload(
         recordId,
         currentPayload.lockVersion,
@@ -10510,7 +10529,8 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
           currentTypeName === "Feature" &&
           parentTypeName === "Epic" &&
           previewTargetPi &&
-          previewTargetPi !== currentTargetPi
+          previewTargetPi !== currentTargetPi &&
+          !(reviewedPICarryover && currentTargetPi && reviewedAssignmentMatches)
         ) {
           if (!allowTerminalChildCloseoutRepair) {
             throw new OpenProjectError(
@@ -10644,7 +10664,7 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       }
 
       const updatedPayload = Object.keys(changesApplied).length > 0
-        ? await patchWorkPackagePayload(recordId, patchPayload)
+        ? await patchWorkPackagePayload(recordId, patchPayload, { retryOnConflict: expectedTargetPi === undefined })
         : currentPayload;
 
       return {

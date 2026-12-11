@@ -172,6 +172,11 @@ export function createCatalogBackendClient({
   }
 
   return {
+    readExecutionPI({ pi, after, limit, epicId, reviewPI }) {
+      const query = new URLSearchParams({ pi, after, limit, ...(epicId === null ? {} : { epic_id: epicId }),
+        ...(reviewPI ? { review_pi: reviewPI } : {}) });
+      return request(`/v1/delivery-execution/pi-projection?${query}`);
+    },
     projectMemberships(context, query) {
       return request(`/v1/delivery-memberships/projection?${new URLSearchParams({ ...query, ...context })}`);
     },

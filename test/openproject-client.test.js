@@ -35,6 +35,45 @@ import {
   evaluateDeliveryInitiativeReviewState,
 } from "../src/delivery-initiative-review.js";
 
+test("operating status counts read the same native page as the retained inventory grows", async () => {
+  const names = ["new", "ready", "in-progress", "blocked", "parked", "done", "retired"];
+  const statuses = names.map((name, index) => ({ id: index + 1, name }));
+  const reads = [];
+  let retainedSize = 241;
+  const client = createOpenProjectClient({ config, async fetchImpl(url, options) {
+    assert.equal(options.method, "GET");
+    const path = new URL(url);
+    if (path.pathname === "/api/v3/statuses") return Response.json({ _embedded: { elements: statuses } });
+    assert.match(path.pathname, /workspace-delivery-art\/work_packages$/);
+    const [{ type }, { status }] = JSON.parse(path.searchParams.get("filters"));
+    assert.deepEqual(type.values, [String(config.deliveryTopLevelTypeId)]);
+    const selects = status.operator === "=";
+    const roots = [
+      ...["new", "in-progress", "blocked", "parked"],
+      ...Array.from({ length: retainedSize }, (_, index) => index % 2 ? "retired" : "done"),
+    ].map((name, index) => ({
+      id: index + 1, _links: { type: { title: "Epic" }, status: { title: name } },
+    }));
+    const matches = roots.filter(row => status.values.includes(String(names.indexOf(row._links.status.title) + 1)) === selects);
+    const offset = Number(path.searchParams.get("offset"));
+    const size = Number(path.searchParams.get("pageSize"));
+    const elements = matches.slice((offset - 1) * size, offset * size);
+    reads.push({ offset, total: matches.length });
+    return Response.json({ total: matches.length, count: elements.length, offset, _embedded: { elements } });
+  } });
+  const service = createDeliveryService({ openProjectClient: client });
+  const first = await service.readDeliveryOperatingSummary();
+  retainedSize = 2441;
+  const second = await service.readDeliveryOperatingSummary();
+  assert.deepEqual(reads, [{ offset: 1, total: 4 }, { offset: 1, total: 4 }]);
+  assert.deepEqual(second, first);
+  const retained = await service.readDeliveryRetainedSummary();
+  assert.deepEqual(retained.counts, { done: 1221, retired: 1220 });
+  retainedSize = 8193;
+  await assert.rejects(service.readDeliveryRetainedSummary(), /coverage could not be verified/);
+  assert.equal(reads.at(-1).offset, 1);
+});
+
 const config = {
   apiToken: "test-token",
   baseUrl: "http://example.test",
@@ -8337,6 +8376,8 @@ test("updateDeliveryWorkItem rejects PI-committing a feature through generic upd
 test("updateDeliveryWorkItem allows planning repair to restore closeout PI metadata for a terminal-child feature", async () => {
   const calls = [];
   let childStatus = "done";
+  let currentPI;
+  let patchStatus = 200;
   const client = createOpenProjectClient({
     config,
     fetchImpl: async (url, options) => {
@@ -8360,6 +8401,7 @@ test("updateDeliveryWorkItem allows planning repair to restore closeout PI metad
               customField30: "operator-orchestration-service",
               customField31: "Workflow Integration",
               customField36: "Enabler",
+              customField14: currentPI,
               description: { raw: "## Evidence Expectation\n\nChild evidence exists." },
               id: 699,
               lockVersion: 6,
@@ -8473,6 +8515,7 @@ test("updateDeliveryWorkItem allows planning repair to restore closeout PI metad
         options.method === "PATCH" &&
         parsedUrl.pathname === "/api/v3/work_packages/699"
       ) {
+        if (patchStatus === 409) return { ok: false, status: 409, text: async () => "{}" };
         const payload = JSON.parse(options.body);
         return {
           ok: true,
@@ -8547,6 +8590,24 @@ test("updateDeliveryWorkItem allows planning repair to restore closeout PI metad
       error.errorClass === "validation_failure" &&
       error.details === "feature_commit_requires_plan_apply",
   );
+
+  currentPI = "PI-2026-02";
+  childStatus = "ready";
+  const carryover = {
+    recordId: 699, reviewedPICarryover: true, expectedTargetPi: currentPI, expectedStatus: "new",
+    targetPi: "PI-2026-03", iteration: "PI-2026-03 / Iteration 1",
+  };
+  const carried = await client.updateDeliveryWorkItem(carryover);
+  assert.deepEqual(carried.changesApplied.target_pi, { from: currentPI, to: carryover.targetPi });
+
+  const writes = () => calls.filter(call => call.options.method === "PATCH").length;
+  const previousWrites = writes();
+  await assert.rejects(client.updateDeliveryWorkItem({ ...carryover, expectedTargetPi: "PI-2026-01" }),
+    error => error.statusCode === 409 && error.details === "delivery_pi_carryover_changed");
+  assert.equal(writes(), previousWrites);
+  patchStatus = 409;
+  await assert.rejects(client.updateDeliveryWorkItem(carryover));
+  assert.equal(writes(), previousWrites + 1);
 });
 
 test("updateDeliveryWorkItem rejects entering blocked status through generic update", async () => {

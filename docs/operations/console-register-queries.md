@@ -26,6 +26,45 @@ The existing authenticated caller and source-envelope boundaries remain unchange
   include filtered non-root records; they are not filtered business totals.
   The existing global Console overview/Execution Board remains a separate read.
 
+- Delivery workspace entry uses `view=operating`. The native root read excludes
+  done and retired packages. It retains the full current and parked package
+  set, including dependency evidence for active Execution. Historical
+  dependencies can still affect current work. Scope mismatch fails closed.
+  Execution history uses the same compact register summaries as the other
+  package registers and opens the original selected package independently.
+  The global agent uses `view=operating-summary` for recorded counts by
+  current package status. The Console uses the same count read for its
+  summary header. `view=retained-summary` counts done and retired
+  top-level packages for clients that need retained inventory. Both reads skip schema
+  forms, original workflow receipts and child graphs. Owner paging
+  validation applies before a count can be shown. These counts describe
+  package lifecycle status. A receipt or workflow-stage total requires its
+  own owner evidence.
+- Execution's candidate PI read uses `GET /v1/delivery-initiatives?view=execution-pi&pi=PI-2026-04`.
+  Choose a recorded PI or `unscheduled`. Native OpenProject applies
+  membership and visibility before grouping a page of original Epics.
+  Continue with `after=next_after` under the same PI. An exact
+  `epic_id=<number>` read also returns that Epic's related PI counts.
+  The first page may request `review_pi=<previous PI>` for the count of
+  unfinished work still assigned to that prior PI. It provides a prompt for
+  PI Planning review by the operator.
+  Source facts distinguish current assignment from a historical exit and
+  include the original activity reference. The HTTP read supplies no change
+  authority or execution eligibility. Use the exact package workflow for
+  current execution decisions.
+- Delivery Intake reads recorded handoffs through native pages. Home reads
+  the first bounded operating Intake page independently of workspace entry.
+  This scoped activity is neither a global Delivery activity feed nor an
+  inventory-wide count. Exact receipts stay linked to their native owners.
+
+- Delivery Work Design and Refinement use `GET /v1/delivery-initiatives?view=register-summaries`
+  for their **All packages** and package-status views. Optional `q` and `status`
+  filter native package titles/IDs and lifecycle status before paging. The
+  caller- and selector-bound cursor returns up to 25 rows with package ID,
+  reference, title, and owner lifecycle status. These rows include no child
+  graphs, stage receipts, or work eligibility. **Work in this stage** uses the
+  canonical operational overview already read by the Delivery workspace. The
+  exact package and original workflow are read when opened.
 - Repository setup history: `GET /v1/repository-owner-bootstrap/requests?owner_repo=<repo>&view=register&limit=25`
   adds `next_cursor` to the existing list result. Keep the same authenticated
   caller, attributed operator, owner repository, limit and view for continuation.

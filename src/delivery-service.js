@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HttpError, OpenProjectError } from "./errors.js";
 import {
   parseDeliveryId,
@@ -11,6 +12,7 @@ import {
 } from "./delivery-taxonomy.js";
 import { parseIdeaId } from "./idea-model.js";
 import { readCompletedChildReviewLinks } from "./delivery-art/review-packet-completion.js";
+import { executionPIActiveRoots, projectExecutionPIBoard, projectExecutionPISource } from "./delivery-execution-pi-source.js";
 
 function toExecutionSummaryProjection(result) {
   return {
@@ -468,6 +470,7 @@ function toDeliveryProjectQualityPackProjection(result) {
 
 export function createDeliveryService({
   openProjectClient,
+  executionPIReader = null,
   workSessionStore = null,
   resolveDeliveryArtArtifact = null,
   audit,
@@ -479,6 +482,36 @@ export function createDeliveryService({
     wgcfArtReadinessMode,
   );
   let planningIndex = null;
+  const pendingStatusReads = new Map();
+
+  function readPackageStatusSummary(scope, callerId) {
+    const key = JSON.stringify([callerId, scope]);
+    const existing = pendingStatusReads.get(key);
+    if (existing) return existing;
+    const retained = scope === "retained";
+    const result = (async () => {
+      const roots = await openProjectClient.listPrototypeDeliveryApplicationTargets({
+        statusOnly: true, ...(retained ? { retainedOnly: true } : { operatingOnly: true }),
+      });
+      const counts = retained ? { done: 0, retired: 0 } : { new: 0, ready: 0, "in-progress": 0, blocked: 0, parked: 0 };
+      if (!Array.isArray(roots) || roots.length > 8192) {
+        throw new HttpError(502, "delivery_summary_scope_invalid", "The Delivery package summary could not be verified.");
+      }
+      const ids = new Set();
+      for (const root of roots) {
+        if (!Number.isSafeInteger(root.recordId) || root.recordId < 1 || ids.has(root.recordId) ||
+            root.recordRef !== `openproject://work_packages/${root.recordId}` || !Object.hasOwn(counts, root.status)) {
+          throw new HttpError(502, "delivery_summary_scope_invalid", "The owner returned a package outside the requested summary.");
+        }
+        ids.add(root.recordId);
+        counts[root.status]++;
+      }
+      return { schema_version: 1, workflow_id: `delivery-${scope}-summary`, counts, mutation_authority: "none" };
+    })();
+    pendingStatusReads.set(key, result);
+    void result.finally(() => { pendingStatusReads.delete(key); }).catch(() => undefined);
+    return result;
+  }
 
   async function currentPlanningIndex(roots, refresh) {
     const key = JSON.stringify(roots.map(root => [root.id, root.record_version]).sort((a, b) => a[0] - b[0]));
@@ -1125,6 +1158,69 @@ export function createDeliveryService({
       }
     },
 
+    readDeliveryOperatingSummary({ callerId } = {}) {
+      return readPackageStatusSummary("operating", callerId);
+    },
+
+    readDeliveryRetainedSummary({ callerId } = {}) {
+      return readPackageStatusSummary("retained", callerId);
+    },
+
+    async readDeliveryExecutionPI(selection) {
+      if (!executionPIReader) {
+        throw new HttpError(503, "delivery_execution_pi_unavailable", "The PI board data source is unavailable.");
+      }
+      let source;
+      try {
+        source = await executionPIReader(selection);
+      } catch (error) {
+        if (error.statusCode === 403) throw new HttpError(403, "delivery_execution_pi_forbidden", "Delivery work is unavailable to this connection.");
+        throw new HttpError(503, "delivery_execution_pi_unavailable", "The PI board data source is unavailable.");
+      }
+      const page = projectExecutionPISource(source, selection);
+      const recordIds = executionPIActiveRoots(page);
+      const active = recordIds.length ? await openProjectClient.listDeliveryScopedInitiatives({ recordIds }) : [];
+      return projectExecutionPIBoard(page, active);
+    },
+
+    async listDeliveryRegisterSummaries({ callerId, cursor = null, search = "", status = null }) {
+      const scope = createHash("sha256").update(JSON.stringify([callerId, search, status])).digest("hex");
+      const invalid = () => new HttpError(400, "delivery_register_page_invalid", "Refresh the first Delivery register page.");
+      const changed = () => new HttpError(409, "delivery_register_changed", "Delivery records changed. Refresh the first register page.");
+      const list = page => openProjectClient.listDeliveryRegisterPage({ limit: 25, page, search, status, summaryOnly: true });
+      let position = null;
+      if (cursor !== null) {
+        try {
+          if (cursor.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw Error();
+          position = JSON.parse(Buffer.from(cursor, "base64url").toString());
+          if (Object.keys(position).sort().join(",") !== "anchor,offset,scope,total" || position.scope !== scope ||
+              !Number.isSafeInteger(position.offset) || position.offset < 1 ||
+              !Number.isSafeInteger(position.total) || position.total < 0 ||
+              typeof position.anchor !== "string" || position.anchor.length > 512) throw Error();
+        } catch { throw invalid(); }
+        const previous = await list(position.offset);
+        if (previous.page.total !== position.total || previous.page.anchor !== position.anchor) throw changed();
+      }
+      const page = await list(position ? position.offset + 1 : 1);
+      if (position && position.total !== page.page.total) throw changed();
+      const rows = page.targets.map(target => {
+        if (!Number.isSafeInteger(target.recordId) || target.recordId < 1 ||
+            target.recordRef !== `openproject://work_packages/${target.recordId}` ||
+            typeof target.title !== "string" || !target.title.trim() ||
+            !["new", "ready", "in-progress", "blocked", "done", "parked", "retired"].includes(target.status) ||
+            (status !== null && status !== target.status)) {
+          throw new HttpError(502, "delivery_register_summary_invalid", "The owner returned an invalid Delivery package summary.");
+        }
+        return {
+          id: target.recordId, record_ref: target.recordRef, title: target.title, status: target.status,
+        };
+      });
+      const next = page.page.has_more ? Buffer.from(JSON.stringify({
+        scope, offset: page.page.number, total: page.page.total, anchor: page.page.anchor,
+      })).toString("base64url") : null;
+      return { schema_version: 1, workflow_id: "delivery-register-summaries", rows, next_cursor: next, mutation_authority: "none" };
+    },
+
     async listDeliveryRegisterPage({ callerId, correlationId, cursor = null, deliveryId = null, scope = "history" }) {
       if (!["current", "history"].includes(scope) || (deliveryId !== null && scope !== "history")) {
         throw new HttpError(400, "delivery_register_selection_invalid", "Select a Delivery root page or an exact package.");
@@ -1161,11 +1257,11 @@ export function createDeliveryService({
       return {...overview,register_page:{next_cursor:next,source_total:page.page.total,scope:scope === "current" ? "current-root-scan-page" : "root-scan-page"}};
     },
 
-    async listDeliveryConsoleOverview({ callerId, correlationId, targets: scopedTargets = null, planningOnly = false, planningPI = null,
+    async listDeliveryConsoleOverview({ callerId, correlationId, targets: scopedTargets = null, operatingOnly = false, planningOnly = false, planningPI = null,
       planningFocus = null, refreshPlanning = false }) {
       const focusedId = planningFocus ? Number(planningFocus.slice(9)) : null;
       const targets = scopedTargets ?? await openProjectClient.listPrototypeDeliveryApplicationTargets({
-        includeOverviewMetadata: true, ...(planningOnly ? { currentOnly: true } : {}),
+        includeOverviewMetadata: true, ...(planningOnly ? { currentOnly: true } : operatingOnly ? { operatingOnly: true } : {}),
         ...(focusedId === null ? {} : {recordIds:[focusedId]}),
       });
       if (!Array.isArray(targets) || targets.length > 8192) throw new HttpError(502, "delivery_overview_limit", "Delivery overview exceeds its bounded root limit.");
@@ -1185,6 +1281,9 @@ export function createDeliveryService({
       });
       if (planningOnly && roots.some(root => ["done", "parked", "retired"].includes(root.status))) {
         throw new HttpError(502, "delivery_planning_scope_invalid", "The owner returned a package outside current PI Planning.");
+      }
+      if (operatingOnly && roots.some(root => ["done", "retired"].includes(root.status))) {
+        throw new HttpError(502, "delivery_operating_scope_invalid", "The owner returned a package outside current Delivery work.");
       }
       if (focusedId !== null && (roots.length !== 1 || roots[0].id !== focusedId)) {
         throw new HttpError(404, "delivery_planning_focus_unavailable", "The selected Epic is unavailable for current planning.");
@@ -1250,9 +1349,10 @@ export function createDeliveryService({
       }
       audit?.emit({ caller: { id: callerId }, correlation_id: correlationId, event_type: "delivery.initiatives.read",
         backend: { result: "read", system: "openproject", target_ref: "openproject://projects/workspace-delivery-art" },
-        include_done: !planningOnly, include_inactive: !planningOnly, view: planningOnly ? "planning" : "console", outcome: "success", status: "ok" });
+        include_done: !planningOnly && !operatingOnly, include_inactive: !planningOnly, view: planningOnly ? "planning" : operatingOnly ? "operating" : "console", outcome: "success", status: "ok" });
       return { schema_version: 1, workflow_id: "delivery-console-overview", project: { identifier: "workspace-delivery-art" },
         roots, operational_initiatives: initiatives, deferred_history_refs: roots.filter(root => !activeIds.has(root.id)).map(root => root.record_ref),
+        ...(operatingOnly ? { inventory_scope: "operating" } : {}),
         ...(planningScope ? { planning_scope: planningScope } : {}),
         ...(planningFocus ? { planning_focus: planningFocus } : {}), mutation_authority: "none" };
     },
@@ -2618,6 +2718,7 @@ export function createDeliveryService({
       correlationId,
       recordId,
       repairs,
+      reviewedPICarryover = false,
     }) {
       const deliveryRecordId = parseDeliveryId(recordId);
       if (!deliveryRecordId) {
@@ -2683,6 +2784,10 @@ export function createDeliveryService({
               422,
               "planning_repair_target_terminal",
             );
+          }
+          if (repair.expectedTargetPi !== undefined &&
+              (targetItem.target_pi !== repair.expectedTargetPi || currentStatus !== repair.expectedStatus)) {
+            throw new OpenProjectError("update_conflict", "The reviewed PI assignment or work status changed.", 409, "delivery_pi_carryover_changed");
           }
 
           const openChildItems = contextResult.continuationContext?.open_child_items ?? [];
@@ -2758,6 +2863,8 @@ export function createDeliveryService({
 
           const result = await openProjectClient.updateDeliveryWorkItem({
             ...updateInput,
+            ...(repair.expectedTargetPi !== undefined ? { expectedTargetPi: repair.expectedTargetPi, expectedStatus: repair.expectedStatus } : {}),
+            reviewedPICarryover,
             allowTerminalChildCloseoutRepair:
               repair.action === "execution_posture_correction" &&
               openChildItems.length === 0,

@@ -14,6 +14,31 @@ function createAudit() {
   };
 }
 
+test("package summaries count original statuses without opening trees or crossing retained scope", async () => {
+  const options = [];
+  let invalid = false;
+  const root = (recordId, status) => ({ recordId, recordRef: `openproject://work_packages/${recordId}`, status });
+  const service = createDeliveryService({ openProjectClient: {
+    async listPrototypeDeliveryApplicationTargets(input) {
+      options.push(input);
+      if (input.retainedOnly) return [root(6, "done"), root(7, invalid ? "ready" : "retired")];
+      return [root(2, "new"), root(3, "blocked"), root(4, "parked")];
+    },
+  } });
+  const [operating, operatingAgain, retained] = await Promise.all([
+    service.readDeliveryOperatingSummary({ callerId: "review" }),
+    service.readDeliveryOperatingSummary({ callerId: "review" }),
+    service.readDeliveryRetainedSummary({ callerId: "review" }),
+  ]);
+  assert.deepEqual(options, [{ statusOnly: true, operatingOnly: true }, { statusOnly: true, retainedOnly: true }]);
+  assert.deepEqual(operating.counts, { new: 1, ready: 0, "in-progress": 0, blocked: 1, parked: 1 });
+  assert.deepEqual(operatingAgain, operating);
+  assert.equal(retained.workflow_id, "delivery-retained-summary");
+  assert.deepEqual(retained.counts, { done: 1, retired: 1 });
+  invalid = true;
+  await assert.rejects(service.readDeliveryRetainedSummary({ callerId: "review" }), /outside the requested summary/);
+});
+
 test("archive readers preserve read-only scope and never call mutation or tree preparation",async()=>{
   const calls=[];let ref="openproject://work_packages/42";
   const service=createDeliveryService({audit:createAudit(),openProjectClient:{
@@ -2867,8 +2892,9 @@ test("Delivery global overview retains every root and batches only operational t
     recordRef: `openproject://work_packages/${i + 1}`, title: `Package ${i + 1}`, status, ownerRepo: "sample-owner",
     overview: { initiative_family: i === 0 ? "governed-ai-control-plane" : null } }));
   const service = createDeliveryService({ audit: createAudit(), openProjectClient: {
-    async listPrototypeDeliveryApplicationTargets({ currentOnly = false } = {}) {
-      return structuredClone(currentOnly ? targets.filter(t => t.status === "in-progress") : targets);
+    async listPrototypeDeliveryApplicationTargets({ currentOnly = false, operatingOnly = false } = {}) {
+      return structuredClone(currentOnly ? targets.filter(t => t.status === "in-progress")
+        : operatingOnly ? targets.filter(t => !["done", "retired"].includes(t.status)) : targets);
     },
     async listDeliveryScopedInitiatives({ recordIds }) {
       return targets.filter(t => recordIds.includes(t.recordId)).map(t => ({epic:{id:t.recordId,record_ref:t.recordRef,status:t.status}}));
@@ -2882,6 +2908,12 @@ test("Delivery global overview retains every root and batches only operational t
   assert.ok(all.roots.every(p => !("open_child_count" in p) && !("workflow_phase" in p)));
   assert.deepEqual(all.deferred_history_refs, [targets[0].recordRef,targets[2].recordRef]);
   assert.deepEqual(all.operational_initiatives.map(item => item.epic.id), [2, 4]);
+  const operating = await service.listDeliveryConsoleOverview({ operatingOnly: true });
+  assert.equal(operating.inventory_scope, "operating");
+  assert.deepEqual(operating.roots.map(item => item.id), [2, 4]);
+  assert.deepEqual(operating.operational_initiatives.map(item => item.epic.id), [2, 4]);
+  assert.deepEqual(operating.deferred_history_refs, []);
+  await assert.rejects(service.listDeliveryConsoleOverview({ operatingOnly: true, targets }), { code: "delivery_operating_scope_invalid" });
   const planning = await service.listDeliveryConsoleOverview({ planningOnly: true });
   assert.deepEqual(planning.roots.map(item => item.id), [4]);
   assert.deepEqual(planning.operational_initiatives.map(item => item.epic.id), [4]);
@@ -2974,4 +3006,59 @@ test("Current Delivery register passes scope to the owner and binds its continua
   const next = await service.listDeliveryRegisterPage({scope:"current",cursor:first.register_page.next_cursor});
   assert.equal(next.register_page.next_cursor,null);
   assert.deepEqual(reads,[["current",1],["current",1],["current",2]]);
+});
+
+test("compact Delivery pages bind the native selector and never expand package trees", async () => {
+  const reads = [];
+  const sourceRows = Array.from({ length: 2500 }, (_, index) => ({
+    recordId: index + 1,
+    recordRef: `openproject://work_packages/${index + 1}`,
+    title: `Delivery package ${index + 1}`,
+    status: index < 3 ? "ready" : "done",
+  }));
+  let changed = false;
+  const service = createDeliveryService({
+    config: {},
+    openProjectClient: {
+      async listDeliveryRegisterPage({ page, search, status, limit, summaryOnly }) {
+        reads.push(page);
+        assert.equal(summaryOnly, true);
+        assert.equal(limit, 25);
+        const matching = sourceRows.filter(row =>
+          (!search || row.recordId === Number(search)) && (!status || row.status === status));
+        const offset = (page - 1) * limit;
+        const targets = matching.slice(offset, offset + limit);
+        return { targets, page: {
+          number: page, total: matching.length, has_more: offset + limit < matching.length,
+          anchor: changed ? "changed" : targets.map(row => row.recordId).join(","),
+        } };
+      },
+    },
+  });
+  const first = await service.listDeliveryRegisterSummaries({ callerId: "review", status: "done" });
+  assert.equal(first.rows.length, 25);
+  assert.deepEqual(Object.keys(first.rows[0]), ["id", "record_ref", "title", "status"]);
+  assert.equal(first.rows[0].id, 4);
+  assert.ok(first.next_cursor);
+  assert.equal(first.mutation_authority, "none");
+  await assert.rejects(
+    service.listDeliveryRegisterSummaries({ callerId: "other", status: "done", cursor: first.next_cursor }),
+    /Refresh the first Delivery register page/,
+  );
+  await assert.rejects(
+    service.listDeliveryRegisterSummaries({ callerId: "review", status: "ready", cursor: first.next_cursor }),
+    /Refresh the first Delivery register page/,
+  );
+  const next = await service.listDeliveryRegisterSummaries({ callerId: "review", status: "done", cursor: first.next_cursor });
+  assert.equal(next.rows.length, 25);
+  assert.equal(next.rows[0].id, 29);
+  assert.deepEqual(reads, [1, 1, 2]);
+  const exact = await service.listDeliveryRegisterSummaries({ callerId: "review", search: "2500", status: "done" });
+  assert.deepEqual(exact.rows.map(row => row.id), [2500]);
+  assert.equal(exact.next_cursor, null);
+  changed = true;
+  await assert.rejects(
+    service.listDeliveryRegisterSummaries({ callerId: "review", status: "done", cursor: first.next_cursor }),
+    /Delivery records changed/,
+  );
 });

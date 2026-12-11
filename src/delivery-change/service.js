@@ -1,7 +1,7 @@
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
 import { parseDeliveryId } from "../delivery-model.js";
 import { HttpError, OpenProjectError } from "../errors.js";
-import { confirmPIPlan, preparePIPlan } from "./pi-planning.js";
+import { confirmPIPlan, preparePIPlan, preparePICarryover, readPICarryover } from "./pi-planning.js";
 import {
   assertDeliveryChangeCommand,
   assertDeliveryChangeError,
@@ -175,7 +175,7 @@ function nextActionFor(status, operationType, effect) {
     }
     return {
       code: "inspect_delivery_package",
-      label: operationType === "apply_pi_plan" ? "Inspect PI Plan" : "Inspect Current Work Structure",
+      label: ["apply_pi_plan", "carry_over_pi"].includes(operationType) ? "Inspect PI Plan" : "Inspect Current Work Structure",
       authority: "operator-orchestration-service",
     };
   }
@@ -211,6 +211,7 @@ export function createDeliveryChangeService({
   clock = () => new Date(),
   deliveryService,
   openProjectClient,
+  workSessionStore = null,
 } = {}) {
   let automationUserRefPromise = null;
 
@@ -561,6 +562,42 @@ export function createDeliveryChangeService({
         reason: "No exact automatic inverse is registered for the target event.",
         target_event_ref: command.operation.payload.target_event_ref,
       };
+    } else if (command.operation.type === "carry_over_pi") {
+      const payload = command.operation.payload;
+      const readback = async () => sourceProjection(recordId, deliveryId, events);
+      try {
+        if (!workSessionStore) throw new HttpError(503, "delivery_pi_session_unavailable", "Current Work Sessions could not be checked.");
+        const catalog = await catalogService.project({ callerId, correlationId: command.command_id });
+        const repairs = await preparePICarryover({ payload, source: acceptedProjection.package, catalog,
+          today: clock().toISOString().slice(0, 10),
+          loadPlanningFacts: ids => openProjectClient.readDeliveryPlanningFacts({ recordId, ids }) });
+        const workIds = repairs.map(repair => repair.targetWorkItemId).sort();
+        function withWorkLocks(index, apply) {
+          if (index === workIds.length) return apply();
+          return workSessionStore.withLock(`mutation:${workIds[index]}`, () => withWorkLocks(index + 1, apply));
+        }
+        await withWorkLocks(0, async () => {
+          for (const id of workIds) {
+            const session = workSessionStore.readByAlias(id);
+            if (session && session.state !== "closed") {
+              throw new HttpError(409, "delivery_pi_active_session", `Review the open Work Session for ${id.replace("work-item-", "#")} before moving it.`);
+            }
+          }
+          await deliveryService.repairDeliveryPlan({
+            callerId, correlationId: command.command_id, recordId: deliveryId, repairs, reviewedPICarryover: true,
+          });
+        });
+        const outcomes = readPICarryover(payload, (await readback()).package.execution_tree);
+        if (outcomes.some(item => !item.confirmed)) {
+          throw new HttpError(502, "delivery_pi_carryover_unconfirmed", "Readback could not confirm every carryover decision.");
+        }
+        effect = { from_pi: payload.from_pi, to_pi: payload.to_pi, reason: payload.reason, outcomes };
+      } catch (error) {
+        const observed = await readback();
+        status = observed.source_revision === before.source_revision ? "rejected" : "partial_failure";
+        effect = { from_pi: payload.from_pi, to_pi: payload.to_pi, reason: payload.reason,
+          outcomes: readPICarryover(payload, observed.package.execution_tree), error: mapFailure(error).toResponse() };
+      }
     } else if (command.operation.type === "apply_pi_plan") {
       try {
         const payload = command.operation.payload;
