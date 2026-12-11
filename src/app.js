@@ -1,5 +1,6 @@
 import { summarizePrototypeOverview } from "./prototype-landing/overview.js";
 import { createDeliveryHistoryReader } from "./delivery-history-reader.js";
+import { executionPISelection } from "./delivery-execution-pi-source.js";
 import { SavedWorkError } from "./saved-work/store.js";
 import { MAX_PATCH_FILE_BYTES } from "./source-authoring/source-text-patch.js";
 import { randomUUID } from "node:crypto";
@@ -1663,8 +1664,50 @@ async function handleListDeliveryInitiatives({
   ) ?? (url.searchParams.get("view")==="register");
 
   const view = url.searchParams.get("view");
-  if (view !== null && !["console","register","planning"].includes(view)) {
-    throw new HttpError(400, "delivery_view_invalid", "Select Console, Register or Planning for the Delivery view.");
+  if (view !== null && !["console","operating","operating-summary","retained-summary","register","planning","register-summaries","execution-pi"].includes(view)) {
+    throw new HttpError(400, "delivery_view_invalid", "Select a supported Delivery view.");
+  }
+  if (view === "execution-pi") {
+    const selection = executionPISelection(url.searchParams);
+    const record = await deliveryService.readDeliveryExecutionPI(selection);
+    const { pi, after, limit, epicId, reviewPI } = selection;
+    return sendSourceProjection(response, request, record, () => ({
+      recordRef: epicId === null ? "openproject://projects/workspace-delivery-art/initiatives" : `openproject://work_packages/${epicId}`,
+      sourceOwner: "workspace-delivery-art",
+      sourceRef: sourceReadViewRef(url, { view, pi, after, limit, epic_id: epicId, review_pi: reviewPI }),
+      sourceRevision: sourceRevisionDigest(record),
+      sourceTimestamp: new Date().toISOString(),
+    }));
+  }
+  if (["operating", "operating-summary", "retained-summary"].includes(view) && [...url.searchParams.keys()].some(key => key !== "view" || url.searchParams.getAll(key).length !== 1)) {
+    throw new HttpError(400, "delivery_operating_scope_invalid", "Select the operating Delivery view.");
+  }
+  if (view === "operating-summary" || view === "retained-summary") {
+    const record = await deliveryService[view === "operating-summary" ? "readDeliveryOperatingSummary" : "readDeliveryRetainedSummary"]({ callerId: caller.id });
+    return sendSourceProjection(response, request, record, () => ({
+      recordRef: "openproject://projects/workspace-delivery-art/initiatives",
+      sourceOwner: "workspace-delivery-art",
+      sourceRef: sourceReadViewRef(url, { view }),
+      sourceRevision: sourceRevisionDigest(record),
+      sourceTimestamp: new Date().toISOString(),
+    }));
+  }
+  if (view === "register-summaries") {
+    const search = (url.searchParams.get("q") ?? "").trim();
+    const status = url.searchParams.get("status");
+    if ([...url.searchParams.keys()].some(key => !["view", "q", "status", "cursor"].includes(key) || url.searchParams.getAll(key).length !== 1) ||
+        search.length > 128 || status !== null && !["new", "ready", "in-progress", "blocked", "done", "parked", "retired"].includes(status)) {
+      throw new HttpError(400, "delivery_register_selection_invalid", "Select a valid Delivery package search and status.");
+    }
+    const cursor = url.searchParams.get("cursor");
+    const record = await deliveryService.listDeliveryRegisterSummaries({ callerId: caller.id, cursor, search, status });
+    return sendSourceProjection(response, request, record, () => ({
+      recordRef: "openproject://projects/workspace-delivery-art/initiatives",
+      sourceOwner: "workspace-delivery-art",
+      sourceRef: sourceReadViewRef(url, { view, q: search, status, cursor }),
+      sourceRevision: sourceRevisionDigest(record),
+      sourceTimestamp: new Date().toISOString(),
+    }));
   }
   const planningPI = url.searchParams.get("pi");
   const planningFocus = url.searchParams.get("focus");
@@ -1685,19 +1728,20 @@ async function handleListDeliveryInitiatives({
       [...url.searchParams.keys()].some(key => !["view", "cursor", "id", "include_done", "include_inactive", "scope"].includes(key) || url.searchParams.getAll(key).length !== 1))) {
     throw new HttpError(400, "delivery_register_selection_invalid", "Select one Delivery root page.");
   }
-  const record = await deliveryService[view === "register" ? "listDeliveryRegisterPage" : view === "console" || view === "planning" ? "listDeliveryConsoleOverview" : "listDeliveryInitiatives"]({
+  const record = await deliveryService[view === "register" ? "listDeliveryRegisterPage" : ["console", "operating", "planning"].includes(view) ? "listDeliveryConsoleOverview" : "listDeliveryInitiatives"]({
     callerId: caller.id,
     correlationId: createCorrelationId(request),
     includeDone,
     includeInactive,
     ...(view === "register" ? {cursor:url.searchParams.get("cursor"),deliveryId:url.searchParams.get("id"),scope} : {}),
+    ...(view === "operating" ? { operatingOnly: true } : {}),
     ...(view === "planning" ? { planningOnly: true, planningPI, planningFocus, refreshPlanning: refreshPlanning === "1" } : {}),
   });
 
   sendSourceProjection(response, request, record, () => ({
     recordRef: "openproject://projects/workspace-delivery-art/initiatives",
     sourceOwner: "workspace-delivery-art",
-    sourceRef: sourceReadViewRef(url, { include_done: view === "planning" ? false : includeDone, include_inactive: includeInactive,
+    sourceRef: sourceReadViewRef(url, { include_done: view === "planning" || view === "operating" ? false : includeDone, include_inactive: view === "operating" ? true : includeInactive,
       view, pi: planningPI, focus: planningFocus }),
     sourceRevision: sourceRevisionDigest(record),
     sourceTimestamp: new Date().toISOString(),
@@ -7931,13 +7975,14 @@ export function createApp({
         const caller = authenticateCaller(request, config);
         const result = await deliveryHistoryReader.readIntake({ callerId: caller.id,
           correlationId: createCorrelationId(request), cursor: url.searchParams.get("cursor"),
-          limit: url.searchParams.get("limit") ?? 20, page: url.searchParams.get("page"), deliveryId: url.searchParams.get("delivery_id"), search: url.searchParams.get("search") ?? "" });
+          limit: url.searchParams.get("limit") ?? 20, page: url.searchParams.get("page"), deliveryId: url.searchParams.get("delivery_id"),
+          search: url.searchParams.get("search") ?? "", scope: url.searchParams.get("scope") ?? "history" });
         sendSourceProjection(response, request, result, () => ({
           recordRef: "openproject://projects/workspace-delivery-art/intake", sourceOwner: "workspace-delivery-art",
           sourceRef: sourceReadViewRef(url, { cursor: url.searchParams.get("cursor"),
             limit: Number(url.searchParams.get("limit") ?? 20),
             page: url.searchParams.has("page") ? Number(url.searchParams.get("page")) : null,
-            delivery_id: url.searchParams.get("delivery_id"), search: url.searchParams.get("search") ?? "" }),
+            delivery_id: url.searchParams.get("delivery_id"), search: url.searchParams.get("search") ?? "", scope: url.searchParams.get("scope") ?? "history" }),
           sourceRevision: sourceRevisionDigest(result), sourceTimestamp: result.projected_at,
         }));
         return;

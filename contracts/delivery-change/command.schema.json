@@ -43,6 +43,7 @@
             "remove_work_item",
             "manage_dependency",
             "apply_pi_plan",
+            "carry_over_pi",
             "manage_blocker",
             "manage_parking",
             "request_repository",
@@ -59,6 +60,7 @@
         { "$ref": "#/$defs/removeOperation" },
         { "$ref": "#/$defs/dependencyOperation" },
         { "$ref": "#/$defs/piPlanOperation" },
+        { "$ref": "#/$defs/piCarryoverOperation" },
         { "$ref": "#/$defs/blockerOperation" },
         { "$ref": "#/$defs/parkingOperation" },
         { "$ref": "#/$defs/repositoryRequestOperation" },
@@ -68,6 +70,44 @@
     }
   },
   "$defs": {
+    "piCarryoverOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "payload"],
+      "properties": {
+        "type": { "const": "carry_over_pi" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from_pi", "to_pi", "reason", "decisions"],
+          "properties": {
+            "from_pi": { "type": "string", "pattern": "^PI-[0-9]{4}-[0-9]{2}$" },
+            "to_pi": { "type": ["string", "null"], "pattern": "^PI-[0-9]{4}-[0-9]{2}$" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 2000 },
+            "decisions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["work_item_id", "action"],
+                "properties": {
+                  "work_item_id": { "$ref": "#/$defs/workItemId" },
+                  "action": { "enum": ["carry_forward", "return_to_backlog"] },
+                  "iteration": { "$ref": "#/$defs/nonEmptyString" },
+                  "start_date": { "type": "string", "format": "date" },
+                  "end_date": { "type": "string", "format": "date" }
+                },
+                "if": { "properties": { "action": { "const": "carry_forward" } } },
+                "then": { "required": ["iteration", "start_date", "end_date"] },
+                "else": { "not": { "anyOf": [{ "required": ["iteration"] }, { "required": ["start_date"] }, { "required": ["end_date"] }] } }
+              }
+            }
+          }
+        }
+      }
+    },
     "piPlanOperation": {
       "type": "object",
       "additionalProperties": false,

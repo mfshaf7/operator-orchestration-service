@@ -234,6 +234,7 @@ export function createRuntime({
   const deliveryService = createDeliveryService({
     audit,
     openProjectClient,
+    executionPIReader: catalogBackendClient.readExecutionPI,
     resolveDeliveryArtArtifact: deliveryArtArtifactService.resolveArtifact,
     workSessionStore: deliveryArtWorkSessionStore,
     wgcfArtReadinessClient,
@@ -324,6 +325,7 @@ export function createRuntime({
     catalogService,
     deliveryService,
     openProjectClient,
+    workSessionStore: deliveryArtWorkSessionStore,
   });
   const workspaceIntakeService = createWorkspaceIntakeRuntime({
     audit,

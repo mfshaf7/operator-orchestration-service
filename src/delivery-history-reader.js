@@ -58,14 +58,15 @@ export function createDeliveryHistoryReader({
     return { state: "not-recorded", detail: "This target has no retained Proposal or Prototype ingress binding.", data: null };
   }
 
-  async function readIntake({ callerId, correlationId, cursor = null, limit = PAGE_LIMIT, page: requestedPage = null, deliveryId = null, search = "" }) {
+  async function readIntake({ callerId, correlationId, cursor = null, limit = PAGE_LIMIT, page: requestedPage = null, deliveryId = null, search = "", scope = "history" }) {
     const size = Number(limit);
     if (!Number.isSafeInteger(size) || size < 1 || size > PAGE_LIMIT ||
         (cursor !== null && !/^after:[1-9][0-9]*$/.test(cursor)) ||
         (requestedPage !== null && (!Number.isSafeInteger(Number(requestedPage)) || Number(requestedPage) < 1 || Number(requestedPage) > 100000)) ||
         (deliveryId !== null && !/^delivery-[1-9][0-9]*$/.test(deliveryId)) ||
         (deliveryId !== null && (requestedPage !== null || search !== "")) ||
-        (search !== "" && requestedPage === null) ||
+        (search !== "" && requestedPage === null) || !["history", "operating"].includes(scope) ||
+        (scope === "operating" && (requestedPage === null || deliveryId !== null)) ||
         (cursor !== null && (requestedPage !== null || deliveryId !== null)) || typeof search !== "string" || search.length > 200) {
       throw new HttpError(400, "delivery_intake_page_invalid", "Intake requires limit1-20 and an optional after:<target-id> cursor.");
     }
@@ -75,9 +76,12 @@ export function createDeliveryHistoryReader({
     const bounded = requestedPage !== null || deliveryId !== null;
     if (bounded && !prototype.listTargetPage) throw new HttpError(503, "delivery_history_owner_unavailable", "The native paged target reader is unavailable.");
     const collection = bounded ? await prototype.listTargetPage({ limit: deliveryId ? 1 : size,
-      page: deliveryId ? 1 : Number(requestedPage), scope: "history", search, recordId: deliveryId ? Number(deliveryId.slice(9)) : null }) : null;
+      page: deliveryId ? 1 : Number(requestedPage), scope, search, recordId: deliveryId ? Number(deliveryId.slice(9)) : null }) : null;
     const targets = collection ? collection.targets : await prototype.listTargets();
     if (!Array.isArray(targets) || targets.length > MAX_TARGETS) throw new HttpError(502, "delivery_intake_bound_exceeded", "Delivery target inventory exceeds its bounded reader.");
+    if (scope === "operating" && targets.some(target => ["done", "retired"].includes(target.status))) {
+      throw new HttpError(502, "delivery_intake_scope_invalid", "The owner returned Intake evidence outside current Delivery work.");
+    }
     if (deliveryId && (targets.length !== 1 || targets[0].recordRef !== `openproject://work_packages/${deliveryId.slice(9)}`)) {
       throw new HttpError(404, "delivery_not_found", "The exact package is not in Workspace Delivery ART.");
     }

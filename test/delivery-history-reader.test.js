@@ -70,6 +70,23 @@ test('native target pages inspect only one bounded page, preserve original proof
  for(const query of [{cursor:'after:42',page:1},{deliveryId:'delivery-42',page:1},{deliveryId:'delivery-42',search:'x'},{search:'x'}])await assert.rejects(reader.readIntake(query),e=>e.statusCode===400);
 });
 
+test("operating Intake reads one scoped native page and rejects terminal targets", async () => {
+  const owners = dependencies();
+  const requested = [];
+  let status = "parked";
+  owners.prototypeDeliveryApplicationService.listTargetPage = async query => {
+    requested.push(query);
+    return { targets: [{ ...target, status }], page: { number: query.page, has_more: false } };
+  };
+  const reader = createDeliveryHistoryReader(owners);
+  await assert.rejects(reader.readIntake({ scope: "operating" }), { code: "delivery_intake_page_invalid" });
+  const activity = await reader.readIntake({ scope: "operating", page: 1 });
+  assert.deepEqual(activity.inspected_target_refs, [ref]);
+  assert.deepEqual(requested, [{ limit: 20, page: 1, scope: "operating", search: "", recordId: null }]);
+  status = "done";
+  await assert.rejects(reader.readIntake({ scope: "operating", page: 1 }), { code: "delivery_intake_scope_invalid" });
+});
+
 test('native intake is paginated, bounded, independently fails closed and does not scan unrelated targets',async()=>{
  const d=dependencies();const marker=encodePrototypeDeliveryTargetMarker({schema_version:1,application_id:'application:test',ingress_id:'ingress:test',source_record_ref:'record:test',source_record_version:'v1',packet_ref:'packet:test',packet_digest:'sha256:test',baseline_ref:'baseline:test',operator_decision:{decision:'apply',operator_id:'reader',decision_ref:'decision:test'},readiness_receipt_ref:{uri:'receipt:test',digest:'sha256:test'}});
  d.prototypeDeliveryApplicationService.listTargets=async()=>[{...target,description:marker},{...target,recordId:44,recordRef:'openproject://work_packages/44',description:marker},{...target,recordId:45,recordRef:'openproject://work_packages/45',description:''}];let reads=0;d.prototypeDeliveryApplicationService.readTarget=async({recordId})=>{reads++;if(recordId===44)throw Error('owner unavailable');return {target,source_kind:'prototype',application:entry()};};const reader=createDeliveryHistoryReader(d);const first=await reader.readIntake({limit:1});assert.equal(first.sources.length,1);assert.equal(first.next_cursor,'after:42');const second=await reader.readIntake({limit:1,cursor:first.next_cursor});assert.equal(second.sources.length,0);assert.equal(second.issues[0].target_ref,'openproject://work_packages/44');assert.equal(second.coverage.state,'partial');assert.equal(second.next_cursor,null);assert.equal(reads,2);await assert.rejects(reader.readIntake({limit:21}),e=>e.code==='delivery_intake_page_invalid');await assert.rejects(reader.readIntake({cursor:'after:not-id'}),e=>e.code==='delivery_intake_page_invalid');

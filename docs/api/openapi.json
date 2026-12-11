@@ -157,6 +157,19 @@
               "type": "string",
               "maxLength": 200
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "With page mode, operating limits the native targets to current and parked packages.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "history",
+                "operating"
+              ],
+              "default": "history"
+            }
           }
         ],
         "responses": {
@@ -2769,20 +2782,64 @@
               "type": "string",
               "enum": [
                 "console",
+                "operating",
+                "operating-summary",
+                "retained-summary",
                 "register",
-                "planning"
+                "planning",
+                "register-summaries",
+                "execution-pi"
               ]
             },
-            "description": "console retains the global overview with active and parked child graphs. register reads a native root page. planning reads current work. With pi it selects current Epics containing work in that increment or unassigned planning work, including their related scheduling facts. These reads grant no mutation authority."
+            "description": "console retains the global overview with active and parked child graphs. operating loads all current and parked packages with their dependency evidence without fetching terminal roots. register reads a native root page. planning reads current work for an increment. register-summaries filters package title, exact ID and status at the owner before paging. execution-pi reads the selected PI's package page with compact native assignment, ancestry and recorded move facts, including terminal work. These reads grant no mutation authority."
           },
           {
             "in": "query",
             "name": "pi",
             "schema": {
               "type": "string",
+              "pattern": "^(PI-[0-9]{4}-[0-9]{2}|unscheduled)$"
+            },
+            "description": "For planning or execution-pi. Select one recorded increment. Only execution-pi accepts unscheduled."
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "For execution-pi. Continue after the returned native Epic identifier, in the same PI."
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 25,
+              "default": 25
+            },
+            "description": "For execution-pi. Maximum number of Epic summaries on the page."
+          },
+          {
+            "in": "query",
+            "name": "epic_id",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "For execution-pi. Select one exact original Epic in that PI, beginning at the first page."
+          },
+          {
+            "in": "query",
+            "name": "review_pi",
+            "schema": {
+              "type": "string",
               "pattern": "^PI-[0-9]{4}-[0-9]{2}$"
             },
-            "description": "Only for view=planning. Select one planning increment and retain eligible unassigned work."
+            "description": "For the first execution-pi page. Count visible unfinished work in this other PI. Omit when reading one Epic or a continuation page."
           },
           {
             "in": "query",
@@ -2835,6 +2892,34 @@
               "pattern": "^delivery-[1-9][0-9]*$"
             },
             "description": "Inspect one exact root independently; requires view=register and excludes cursor."
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Only for register-summaries. Search titles or select an exact package number.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "description": "Only for register-summaries. Filter by the recorded package lifecycle status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "new",
+                "ready",
+                "in-progress",
+                "blocked",
+                "done",
+                "parked",
+                "retired"
+              ]
+            }
           }
         ],
         "responses": {
@@ -2854,6 +2939,88 @@
                     },
                     {
                       "$ref": "#/components/schemas/DeliveryConsoleOverviewV1"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "workflow_id",
+                        "pi",
+                        "epic_id",
+                        "after",
+                        "packages",
+                        "total",
+                        "next_after",
+                        "related_pis",
+                        "previous_review",
+                        "mutation_authority"
+                      ],
+                      "properties": {
+                        "workflow_id": {
+                          "const": "delivery-execution-pi"
+                        },
+                        "pi": {
+                          "type": "string"
+                        },
+                        "epic_id": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 1
+                        },
+                        "after": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "packages": {
+                          "type": "array",
+                          "maxItems": 25,
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "next_after": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 1
+                        },
+                        "related_pis": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "previous_review": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "required": [
+                            "pi",
+                            "open_items"
+                          ],
+                          "properties": {
+                            "pi": {
+                              "type": "string",
+                              "pattern": "^PI-[0-9]{4}-[0-9]{2}$"
+                            },
+                            "open_items": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "mutation_authority": {
+                          "const": "none"
+                        }
+                      }
                     }
                   ]
                 },
@@ -61900,6 +62067,7 @@
                   "remove_work_item",
                   "manage_dependency",
                   "apply_pi_plan",
+                  "carry_over_pi",
                   "manage_blocker",
                   "manage_parking",
                   "request_repository",
@@ -61931,6 +62099,9 @@
                 "$ref": "#/components/schemas/DeliveryChangeCommandV1/$defs/piPlanOperation"
               },
               {
+                "$ref": "#/components/schemas/DeliveryChangeCommandV1/$defs/piCarryoverOperation"
+              },
+              {
                 "$ref": "#/components/schemas/DeliveryChangeCommandV1/$defs/blockerOperation"
               },
               {
@@ -61949,6 +62120,117 @@
           }
         },
         "$defs": {
+          "piCarryoverOperation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "payload"
+            ],
+            "properties": {
+              "type": {
+                "const": "carry_over_pi"
+              },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "from_pi",
+                  "to_pi",
+                  "reason",
+                  "decisions"
+                ],
+                "properties": {
+                  "from_pi": {
+                    "type": "string",
+                    "pattern": "^PI-[0-9]{4}-[0-9]{2}$"
+                  },
+                  "to_pi": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^PI-[0-9]{4}-[0-9]{2}$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "decisions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "work_item_id",
+                        "action"
+                      ],
+                      "properties": {
+                        "work_item_id": {
+                          "$ref": "#/components/schemas/DeliveryChangeCommandV1/$defs/workItemId"
+                        },
+                        "action": {
+                          "enum": [
+                            "carry_forward",
+                            "return_to_backlog"
+                          ]
+                        },
+                        "iteration": {
+                          "$ref": "#/components/schemas/DeliveryChangeCommandV1/$defs/nonEmptyString"
+                        },
+                        "start_date": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "end_date": {
+                          "type": "string",
+                          "format": "date"
+                        }
+                      },
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "carry_forward"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "iteration",
+                          "start_date",
+                          "end_date"
+                        ]
+                      },
+                      "else": {
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "iteration"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "start_date"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "end_date"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "piPlanOperation": {
             "type": "object",
             "additionalProperties": false,

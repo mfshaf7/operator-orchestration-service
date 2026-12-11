@@ -1,5 +1,5 @@
 import { HttpError } from "../errors.js";
-import { resolveDeliveryTaxonomy } from "../delivery-taxonomy.js";
+import { DELIVERY_BACKLOG_ITERATION_LABEL, DELIVERY_TARGET_PI_REQUIRED_TYPES, resolveDeliveryTaxonomy } from "../delivery-taxonomy.js";
 import { piPlanningAssignmentTypes, preparedForPIPlanning } from "../delivery-execution-navigation.js";
 
 const featureForecastTypes = new Set(["Feature", "User story", "Defect", "Task"]);
@@ -45,6 +45,108 @@ export function hasSavedDeliveryPlacement(catalog, pi, iteration) {
       value.value_key === iteration && value.lifecycle_state === "active");
   }
   return datedCalendar(catalog, pi).has(iteration);
+}
+
+export async function preparePICarryover({ payload, source, catalog, loadPlanningFacts, today = new Date().toISOString().slice(0, 10) }) {
+  const conflict = message => new HttpError(409, "delivery_pi_carryover_conflict", message);
+  const { from_pi: from, to_pi: to, reason } = payload;
+  const tree = source.execution_tree;
+  const scope = flatten(tree);
+  const byId = new Map(scope.map(entry => [entry.node.id, entry]));
+  const hasDestination = payload.decisions.some(decision => decision.action === "carry_forward");
+  if (endedStatuses.has(status(tree)) || catalog.projection_status !== "ready" || !reason.trim()) {
+    throw conflict("Review the open Epic, current calendar and reason before carrying work forward.");
+  }
+
+  const windows = new Map();
+  function calendar(pi) {
+    if (!pi) return new Map();
+    if (!windows.has(pi)) windows.set(pi, datedCalendar(catalog, pi));
+    return windows.get(pi);
+  }
+  const sourceEnd = [...calendar(from).values()].map(window => window.end_date).sort().at(-1);
+  const destinationStart = [...calendar(to).values()].map(window => window.start_date).sort()[0];
+  if (!sourceEnd || sourceEnd >= today) {
+    throw conflict("Review carryover after the source PI ends.");
+  }
+  if (hasDestination && (!to || !destinationStart || destinationStart <= sourceEnd)) {
+    throw conflict("Choose a dated PI after the source PI.");
+  }
+  if (hasDestination && !tree.children?.some(child => child.type === "PI Objective" && child.target_pi === to &&
+      !endedStatuses.has(status(child)))) throw conflict("Record an open objective in the destination PI before carrying work forward.");
+
+  const decisions = new Map();
+  for (const decision of payload.decisions) {
+    const id = itemNumber(decision.work_item_id);
+    const entry = byId.get(id);
+    const item = entry?.node;
+    if (!item || !piPlanningAssignmentTypes.has(item.type) || item.target_pi !== from ||
+        !["new", "ready", "in-progress", "blocked"].includes(status(item)) || decisions.has(id)) {
+      throw conflict(`Work item #${id} is no longer eligible for this carryover review.`);
+    }
+    if (decision.action === "return_to_backlog") {
+      if (DELIVERY_TARGET_PI_REQUIRED_TYPES.has(item.type) || item.children?.some(child => !endedStatuses.has(status(child)))) {
+        throw conflict(`Work item #${id} must keep a PI assignment under its current work rules.`);
+      }
+    } else {
+      const placement = calendar(to).get(decision.iteration);
+      if (!hasSavedDeliveryPlacement(catalog, to, decision.iteration) ||
+          placement?.start_date !== decision.start_date || placement?.end_date !== decision.end_date) {
+        throw conflict(`Choose a current iteration in the destination PI for work item #${id}.`);
+      }
+    }
+    decisions.set(id, decision);
+  }
+
+  function effective(item) {
+    const decision = decisions.get(item?.id);
+    if (decision) return calendar(to).get(decision.iteration);
+    return calendar(item?.target_pi).get(item?.iteration);
+  }
+  for (const { node, parent } of scope) {
+    if (endedStatuses.has(status(node)) || !parent || parent.type === "Epic" ||
+        !decisions.has(node.id) && !decisions.has(parent.id)) continue;
+    const target = effective(node);
+    const forecast = effective(parent);
+    if (target && (!forecast || forecast.end_date < target.end_date)) {
+      throw conflict(`Review the delivery target of “${parent.subject}” before moving its child work.`);
+    }
+  }
+  const relations = source.dependency_relations.filter(({ target, depends_on }) =>
+    decisions.has(target.id) || decisions.has(depends_on.id));
+  const externalIds = [...new Set(relations.flatMap(({ target, depends_on }) => [target.id, depends_on.id]))].filter(id => !byId.has(id));
+  const external = new Map((externalIds.length ? await loadPlanningFacts(externalIds) : []).map(item => [item.id, item]));
+  for (const { target, depends_on } of relations) {
+    const dependent = byId.get(target.id)?.node ?? external.get(target.id);
+    const prerequisite = byId.get(depends_on.id)?.node ?? external.get(depends_on.id);
+    if (!dependent || !prerequisite) throw conflict("A dependency could not be verified. Refresh the review.");
+    const planned = effective(dependent);
+    if (!planned || endedStatuses.has(status(dependent)) || status(prerequisite) === "done") continue;
+    const before = effective(prerequisite);
+    if (!before || before.end_date > planned.end_date || endedStatuses.has(status(prerequisite))) {
+      throw conflict(`Schedule “${prerequisite.subject}” before “${dependent.subject}”.`);
+    }
+  }
+  return payload.decisions.map(decision => ({
+    targetWorkItemId: decision.work_item_id,
+    expectedTargetPi: from,
+    expectedStatus: status(byId.get(itemNumber(decision.work_item_id)).node),
+    action: decision.action === "carry_forward" ? "retarget" : "decommit",
+    reason: reason.trim(),
+    ...(decision.action === "carry_forward" ? { targetPi: to, iteration: decision.iteration } : {}),
+  }));
+}
+
+export function readPICarryover(payload, tree) {
+  const items = new Map(flatten(tree).map(({ node }) => [node.id, node]));
+  return payload.decisions.map(decision => {
+    const item = items.get(itemNumber(decision.work_item_id));
+    const completed = decision.action === "carry_forward"
+      ? item?.target_pi === payload.to_pi && item?.iteration === decision.iteration
+      : Boolean(item && !item.target_pi && status(item) === "new" && item.iteration === DELIVERY_BACKLOG_ITERATION_LABEL);
+    return { work_item_id: decision.work_item_id, action: decision.action, confirmed: completed,
+      target_pi: item?.target_pi ?? null, iteration: item?.iteration ?? null };
+  });
 }
 
 function featureAdditionSubjects(addition) {

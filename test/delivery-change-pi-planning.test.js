@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { confirmPIPlan, preparePIPlan } from "../src/delivery-change/pi-planning.js";
+import { confirmPIPlan, preparePIPlan, preparePICarryover, readPICarryover } from "../src/delivery-change/pi-planning.js";
 
 const pi = "PI-2027-01";
 const first = `${pi} / Iteration 1`;
@@ -149,4 +149,49 @@ test("adding a Feature uses a sparse plan and confirms exact child and calendar 
   payload.feature_addition.delivery_target = { iteration: first, ...firstWindow };
   payload.feature_addition.first_work_item.placement = { iteration: second, ...secondWindow };
   await assert.rejects(preparePIPlan({ source, payload, catalog }), /finish by the Feature/);
+});
+
+function carryoverData() {
+  const { source, story, feature } = data();
+  const to = "PI-2027-02";
+  const next = `${to} / Iteration 1`;
+  const dates = window(1, "2027-02-08", "2027-02-21");
+  Object.assign(story, { target_pi: pi, iteration: second, status: "ready" });
+  Object.assign(feature, { target_pi: pi, iteration: second, status: "in-progress" });
+  source.execution_tree.children.push({ id: 4, type: "PI Objective", subject: "Deliver the remaining work", status: "ready", target_pi: to });
+  const nextCatalog = { projection_status: "ready", values: [...catalog.values,
+    { catalog_item_id: "catalog-target-pi", value_key: to, lifecycle_state: "active" },
+    { catalog_item_id: "catalog-pi-planning-date", value_key: "2027-02-08/2027-02-21", parent_catalog_value_key: to, lifecycle_state: "read_only" },
+    { catalog_item_id: "catalog-iteration", value_key: next, iteration_window: dates, parent_catalog_value_key: to, lifecycle_state: "active" },
+  ] };
+  const payload = { from_pi: pi, to_pi: to, reason: "Carry remaining scope after review",
+    decisions: [2, 3].map(id => ({ work_item_id: `work-item-${id}`, action: "carry_forward", iteration: next,
+      start_date: dates.start_date, end_date: dates.end_date })) };
+  return { payload, source, catalog: nextCatalog, story, feature };
+}
+
+test("carryover preserves the original identities and verifies each item's observed destination", async () => {
+  const { payload, source, catalog: nextCatalog, story, feature } = carryoverData();
+  const repairs = await preparePICarryover({ payload, source, catalog: nextCatalog, today: "2027-02-08" });
+  assert.deepEqual(repairs.map(repair => [repair.targetWorkItemId, repair.expectedTargetPi, repair.expectedStatus]),
+    [["work-item-2", pi, "in-progress"], ["work-item-3", pi, "ready"]]);
+  Object.assign(story, { target_pi: payload.to_pi, iteration: repairs[1].iteration });
+  assert.deepEqual(readPICarryover(payload, source.execution_tree).map(item => item.confirmed), [false, true]);
+  Object.assign(feature, { target_pi: payload.to_pi, iteration: repairs[0].iteration });
+  assert.deepEqual(readPICarryover(payload, source.execution_tree).map(item => item.confirmed), [true, true]);
+});
+
+test("carryover rejects stale work and a destination later than another Epic's dependent", async () => {
+  const { payload, source, catalog: nextCatalog, story } = carryoverData();
+  const selection = { payload, source, catalog: nextCatalog, today: "2027-02-08" };
+  await assert.rejects(preparePICarryover({ ...selection, today: "2027-01-01" }), /after the source PI ends/);
+  story.status = "done";
+  await assert.rejects(preparePICarryover(selection), /no longer eligible/);
+  story.status = "ready";
+  source.dependency_relations = [{ target: { id: 77 }, depends_on: { id: 3 } }];
+  const loadPlanningFacts = async ids => {
+    assert.deepEqual(ids, [77]);
+    return [{ id: 77, subject: "Publish the scheduled work", status: "ready", target_pi: pi, iteration: second }];
+  };
+  await assert.rejects(preparePICarryover({ ...selection, loadPlanningFacts }), /before “Publish the scheduled work”/);
 });
