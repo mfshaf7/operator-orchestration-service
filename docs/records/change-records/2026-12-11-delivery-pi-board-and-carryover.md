@@ -44,7 +44,9 @@ before the Console consumes the response.
 The carryover command reuses the native work package update form schema,
 the writable Target PI and Iteration custom fields, the current lock version,
 and the existing write identity. The Platform Catalog still owns the dated
-calendar and native version dates. The Broker compares the source PI and
+calendar and native version dates. The Broker requires the Console-specific
+caller credential, a current Console session and the configured operator
+binding to match the command's accepted operator. It compares the source PI and
 status, checks the destination objective and saved iteration, checks parent
 and dependency ordering, and checks for open work sessions under the existing
 work-item mutation locks. Completed work remains in its original PI. Carryover

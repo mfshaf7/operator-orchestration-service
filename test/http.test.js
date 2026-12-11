@@ -429,6 +429,59 @@ test("Delivery change routes preserve caller identity and initiative binding", a
   ]);
 });
 
+test("PI carryover binds the verified Console operator before reaching the writer", async () => {
+  const calls = [];
+  const config = createBaseConfig();
+  const consoleCaller = "governance-operations-console";
+  const otherCaller = "openclaw-telegram-enhanced";
+  const operator = "operator:workspace-owner";
+  config.callerAuth.allowedIds.push(consoleCaller);
+  config.callerAuth.callerSecrets = { [consoleCaller]: "console-secret", [otherCaller]: "other-secret" };
+  config.deliveryArt.workSession.callerOperatorBindings[consoleCaller] = operator;
+  const app = createApp({
+    config,
+    deliveryChangeService: {
+      async applyCommand(input) {
+        calls.push(input);
+        return { command_id: input.command.command_id, replayed: false };
+      },
+    },
+    ideaService: {},
+    openProjectClient: {},
+  });
+  const baseHeaders = {
+    "Content-Type": "application/json",
+    "x-oos-caller-id": consoleCaller,
+    "x-oos-caller-secret": "console-secret",
+    "x-console-principal-ref": operator,
+    "x-console-session-expires-at": new Date(Date.now() + 60_000).toISOString(),
+  };
+  const command = {
+    command_id: "delivery-change-command:carryover-1",
+    operator: { id: operator },
+    operation: { type: "carry_over_pi" },
+  };
+  const submit = (headers, body = command) => executeRequest(app, {
+    headers,
+    body,
+    method: "POST",
+    url: "/v1/delivery-initiatives/delivery-886/change-control/commands",
+  });
+
+  const unauthorized = [
+    await submit({ ...baseHeaders, "x-oos-caller-id": otherCaller, "x-oos-caller-secret": "other-secret" }),
+    await submit({ ...baseHeaders, "x-console-principal-ref": "operator:other" }),
+    await submit({ ...baseHeaders, "x-console-session-expires-at": "2020-01-01T00:00:00Z" }),
+    await submit(baseHeaders, { ...command, operator: { id: "operator:other" } }),
+  ];
+  assert.ok(unauthorized.every(result =>
+    result.statusCode === 403 && result.body.error === "delivery_pi_carryover_operator_unbound"));
+  assert.deepEqual(calls, []);
+  const accepted = await submit(baseHeaders);
+  assert.equal(accepted.statusCode, 201);
+  assert.deepEqual(calls, [{ callerId: consoleCaller, command, deliveryId: "delivery-886" }]);
+});
+
 test("Delivery closeout routes preserve caller, revision command, and replay status", async () => {
   const calls = [];
   const deliveryCloseoutService = {

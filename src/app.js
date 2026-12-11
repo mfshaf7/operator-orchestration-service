@@ -1791,6 +1791,18 @@ async function handleDeliveryChangeCommand({
     canonical: true,
     maxBytes: MAX_DELIVERY_CHANGE_REQUEST_BODY_BYTES,
   });
+  if (command?.operation?.type === "carry_over_pi") {
+    assertCallerIdentityBound(caller, "PI carryover");
+    const operator = request.headers["x-console-principal-ref"];
+    if (caller.id !== "governance-operations-console" ||
+        typeof operator !== "string" || !operator ||
+        operator !== config.deliveryArt.workSession.callerOperatorBindings[caller.id] ||
+        operator !== command.operator?.id ||
+        !(Date.parse(request.headers["x-console-session-expires-at"]) > Date.now())) {
+      throw new HttpError(403, "delivery_pi_carryover_operator_unbound",
+        "PI carryover requires the verified Console operator.");
+    }
+  }
   const result = await deliveryChangeService.applyCommand({
     callerId: caller.id,
     command,
