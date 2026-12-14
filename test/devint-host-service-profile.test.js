@@ -254,14 +254,42 @@ test("reconciler readiness requires a live service identity and success marker",
   };
 
   try {
-    writeFileSync(marker, `pid=${process.pid}\nlast_success_at=2026-08-24T00:00:00Z\n`);
+    writeFileSync(marker, `pid=${process.pid}\nlast_success_at=${new Date().toISOString()}\n`);
     const ready = spawnSync("bash", [readinessScript], { encoding: "utf8", env });
     assert.equal(ready.status, 0, ready.stderr);
 
+    writeFileSync(marker, `pid=${process.pid}\nlast_success_at=2000-01-01T00:00:00Z\n`);
+    assert.notEqual(spawnSync("bash", [readinessScript], { env }).status, 0);
     writeFileSync(marker, "pid=99999999\nlast_success_at=2026-08-24T00:00:00Z\n");
     const stale = spawnSync("bash", [readinessScript], { encoding: "utf8", env });
     assert.notEqual(stale.status, 0);
   } finally {
     rmSync(root, { force: true, recursive: true });
   }
+});
+
+test("Delivery views skip Rails only between verified, unchanged full passes", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "delivery-view-"));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const loop = readFileSync(path.join(scriptsRoot, "reconcile_delivery_art_views_loop.sh"), "utf8");
+  const functions = loop.slice(loop.indexOf("view_snapshot()"), loop.indexOf("trap clear_readiness"));
+  const script = [
+    "set -eu", functions,
+    'PROFILE_ROOT=. OPENPROJECT_DELIVERY_ART_VIEWS_JSON=output verified="" last_full=0 passes=0',
+    'printf "initial" >output',
+    'python3() { :; }; openproject_web_deployment() { echo web; }',
+    'platform_repo=. NAMESPACE=test',
+    'timeout() { test ! -f error || return 1; sha256sum source | cut -d" " -f1; }',
+    'record_readiness() { touch ready; }; clear_readiness() { rm -f ready; }',
+    'bash() { (( ++passes )); if test -f edit; then echo edit >>source; fi; test ! -f fail; }',
+    'echo first >source; reconcile_once; reconcile_once; test "$passes" = 1',
+    'echo changed >source; touch edit; reconcile_once; rm edit; reconcile_once; test "$passes" = 3',
+    'reconcile_once; test "$passes" = 3; echo drift >output; reconcile_once; test "$passes" = 4',
+    'last_full=-1800; reconcile_once; test "$passes" = 5',
+    'touch error; reconcile_once; test "$passes" = 6; test -f ready',
+    'touch fail; reconcile_once; test ! -f ready; test -z "$verified"',
+    'rm error fail; reconcile_once; reconcile_once; test "$passes" = 8',
+  ].join("\n");
+  const result = spawnSync("bash", ["-c", script], {cwd:root, encoding:"utf8"});
+  assert.equal(result.status, 0, result.stderr + result.stdout);
 });
