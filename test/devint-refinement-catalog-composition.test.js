@@ -468,7 +468,8 @@ test("startup mounts canonical Catalog source and keeps credentials ephemeral", 
   );
   assert.doesNotMatch(refinementWorker, /CGG_AGENT_CONSOLE_CALLER_SHARED_SECRET/);
   assert.match(source, /orchestration\.workspace\/identity: oos-api/);
-  assert.match(source, /rollout restart deployment\/\$\{REFINEMENT_WORKER_DEPLOYMENT\}/);
+  assert.equal(source.match(/governance\.workspace\/profile-activation: "\$activation_id"/g)?.length, 3);
+  assert.doesNotMatch(source, /rollout restart deployment/);
   assert.match(source, /OOS_WORKSPACE_INTAKE_STATE_ROOT=\/var\/lib\/oos\/workspace-intake/);
   assert.match(source, /OOS_WORKSPACE_INVENTORY_STATE_ROOT=\/var\/lib\/oos\/workspace-inventory/);
   assert.match(source, /mountPath: \/sources\/workspace-governance/);

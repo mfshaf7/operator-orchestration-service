@@ -460,3 +460,21 @@ optional advisory-review procedure in:
 - [docs/contracts/accepted-idea-delivery-consumption-v1.md](../../../docs/contracts/accepted-idea-delivery-consumption-v1.md)
 - [`platform-engineering/products/openproject/delivery-art-contract.md`](https://github.com/mfshaf7/platform-engineering/blob/main/products/openproject/delivery-art-contract.md)
 - [`platform-engineering/docs/decisions/adr/ADR-013-openproject-proposal-to-delivery-split-and-one-art-model.md`](https://github.com/mfshaf7/platform-engineering/blob/main/docs/decisions/adr/ADR-013-openproject-proposal-to-delivery-split-and-one-art-model.md)
+
+### Repeated activation and view freshness
+
+Use the normal profile up command. It verifies the pinned OpenProject archive
+locally before fetching a replacement. A successful Helm rollout records a
+private digest. Matching chart, values, deployed revision, live resources,
+referenced Secrets and ready workloads permit reuse. Missing evidence or drift
+runs the normal upgrade. Remove only the local openproject-release.sha256
+receipt to force that path on the next up. The application configuration,
+identity and readiness checks still run. API and worker templates reload their
+inputs as part of the apply, without a second forced restart.
+
+The Delivery configuration already emits the roadmap result. The periodic
+service also runs a full sync on start, after changes or uncertain observations,
+and at least every 30 minutes while healthy. Between full runs it checks the
+database and local result digests. A failed repair clears readiness. Stale
+heartbeats cannot keep a wedged process ready. No credentials or work item
+contents are stored in the change detector.

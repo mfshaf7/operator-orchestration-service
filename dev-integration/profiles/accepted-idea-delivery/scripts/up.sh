@@ -36,8 +36,20 @@ ensure_local_secrets
 load_local_secrets
 validate_local_caller_auth_secrets
 platform_repo="$(repo_path platform-engineering)"
-helm_cmd repo add openproject https://charts.openproject.org >/dev/null 2>&1 || true
-helm_cmd repo update openproject >/dev/null
+chart="$HELM_STATE_DIR/cache/openproject-13.4.4.tgz"
+chart_sha=770be279a6fc8d34a46ab9a6b0dbb2709356070cc44e8c39bf0bdb1217dee5b8
+valid_chart() {
+  [[ -f "$1" && ! -L "$1" ]] && [[ "$(sha256sum "$1" | cut -d' ' -f1)" == "$chart_sha" ]]
+}
+if ! valid_chart "$chart"; then
+  download="$(mktemp -d "$HELM_STATE_DIR/download.XXXXXXXX")"
+  trap 'rm -rf "$download"' EXIT
+  helm_cmd pull openproject --repo https://charts.openproject.org --version 13.4.4 --destination "$download"
+  valid_chart "$download/openproject-13.4.4.tgz" || { echo "OpenProject chart integrity check failed" >&2; exit 1; }
+  mv -fT "$download/openproject-13.4.4.tgz" "$chart"
+  rmdir "$download"
+  trap - EXIT
+fi
 
 kubectl_cmd get namespace "${NAMESPACE}" >/dev/null 2>&1 || kubectl_cmd create namespace "${NAMESPACE}"
 trap 'remove_agent_console_binding; remove_work_design_binding; remove_refinement_catalog_bindings' ERR
@@ -95,6 +107,8 @@ memcached:
 EOF
 
 if is_refinement_catalog_composition; then
+  catalog_version="$(kubectl_cmd -n "$NAMESPACE" get secret "$CATALOG_CONTROL_SECRET_NAME" -o jsonpath='{.metadata.resourceVersion}')"
+  [[ -n "$catalog_version" ]]
   catalog_source_digest="$(
     cat \
       "${platform_repo}/products/openproject/catalog-control/additional_environment.rb" \
@@ -104,6 +118,7 @@ if is_refinement_catalog_composition; then
   )"
   cat >>"${RENDERED_DIR}/openproject-values.yaml" <<EOF
 podAnnotations:
+  governance.workspace/catalog-control-version: "${catalog_version}"
   governance.workspace/catalog-control-source-digest: "${catalog_source_digest}"
 extraEnvVars:
   - name: OPENPROJECT_CATALOG_CONTROL_EXTENSION_PATH
@@ -130,15 +145,28 @@ extraVolumeMounts:
 EOF
 fi
 
-helm_cmd upgrade --install "${OPENPROJECT_RELEASE}" openproject/openproject \
-  --version 13.4.4 \
-  --namespace "${NAMESPACE}" \
-  --create-namespace \
-  --wait \
-  --timeout 15m \
-  --values "${RENDERED_DIR}/openproject-values.yaml"
+proof="$STATE_ROOT/openproject-release.sha256"
+verify_chart() {
+  local extra=()
+  if is_refinement_catalog_composition; then
+    extra=(--secret "$CATALOG_CONTROL_SECRET_NAME")
+  fi
+  python3 "$platform_repo/scripts/dev_integration_helm.py" "$1" \
+    --namespace "$NAMESPACE" --release "$OPENPROJECT_RELEASE" --state "$proof" \
+    --chart "$chart" --values "$RENDERED_DIR/openproject-values.yaml" \
+    --secret "$OPENPROJECT_ADMIN_SECRET" "${extra[@]}"
+}
 
-wait_for_openproject_ready
+if verify_chart check; then
+  wait_for_openproject_ready
+else
+  rm -f "$proof"
+  GOMEMLIMIT=512MiB GOMAXPROCS=2 helm_cmd upgrade --install "$OPENPROJECT_RELEASE" "$chart" \
+    --namespace "$NAMESPACE" --create-namespace --wait --timeout 15m \
+    --values "$RENDERED_DIR/openproject-values.yaml"
+  wait_for_openproject_ready
+  verify_chart record || echo "OpenProject will verify through Helm again on next startup." >&2
+fi
 
 env \
   KUBECTL="${DEVINT_KUBECTL:-k3s kubectl}" \
@@ -150,7 +178,6 @@ env \
 
 backlog_script="${platform_repo}/products/openproject/scripts/openproject_configure_idea_backlog.sh"
 delivery_art_script="${platform_repo}/products/openproject/scripts/openproject_configure_delivery_art.sh"
-delivery_art_views_script="${platform_repo}/products/openproject/scripts/openproject_sync_delivery_art_views.sh"
 identity_helper="${platform_repo}/products/openproject/scripts/openproject_provision_identity.sh"
 rm -f "${OPENPROJECT_API_TOKEN_FILE}"
 
@@ -183,17 +210,10 @@ extract_marked_json \
   "__OPENPROJECT_DELIVERY_ART_END__" \
   "${OPENPROJECT_DELIVERY_ART_JSON}"
 
-run_platform_admin_capture \
-  "${OPENPROJECT_DELIVERY_ART_VIEWS_RAW}" \
-  "__OPENPROJECT_DELIVERY_ART_VIEWS_END__" \
-  env \
-  KUBECTL="${DEVINT_KUBECTL:-k3s kubectl}" \
-  OPENPROJECT_NAMESPACE="${NAMESPACE}" \
-  OPENPROJECT_DEPLOYMENT="$(openproject_web_deployment)" \
-  OPENPROJECT_DELIVERY_PI_NAMES="${OPENPROJECT_DELIVERY_PI_NAMES:-}" \
-  "${delivery_art_views_script}"
+# Configure already runs the same view synchronization with the same PI inputs.
+# Reuse its marked result. A missing/invalid result must still fail startup.
 extract_marked_json \
-  "${OPENPROJECT_DELIVERY_ART_VIEWS_RAW}" \
+  "${OPENPROJECT_DELIVERY_ART_RAW}" \
   "__OPENPROJECT_DELIVERY_ART_VIEWS_BEGIN__" \
   "__OPENPROJECT_DELIVERY_ART_VIEWS_END__" \
   "${OPENPROJECT_DELIVERY_ART_VIEWS_JSON}"
@@ -469,6 +489,7 @@ kubectl_cmd -n "${NAMESPACE}" create secret generic "${BROKER_ENV_SECRET}" \
   --dry-run=client -o yaml | kubectl_cmd apply -f -
 
 operator_repo="$(repo_path operator-orchestration-service)"
+activation_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 cat >"${RENDERED_DIR}/broker.yaml" <<EOF
 apiVersion: apps/v1
 kind: Deployment
@@ -482,6 +503,8 @@ spec:
       app.kubernetes.io/name: ${BROKER_DEPLOYMENT}
   template:
     metadata:
+      annotations:
+        governance.workspace/profile-activation: "$activation_id"
       labels:
         app.kubernetes.io/name: ${BROKER_DEPLOYMENT}
         orchestration.workspace/identity: oos-api
@@ -712,6 +735,8 @@ spec:
       app.kubernetes.io/name: ${ORCHESTRATION_WORKER_DEPLOYMENT}
   template:
     metadata:
+      annotations:
+        governance.workspace/profile-activation: "$activation_id"
       labels:
         app.kubernetes.io/name: ${ORCHESTRATION_WORKER_DEPLOYMENT}
         app.kubernetes.io/part-of: operator-orchestration-service
@@ -823,6 +848,8 @@ spec:
       app.kubernetes.io/name: ${REFINEMENT_WORKER_DEPLOYMENT}
   template:
     metadata:
+      annotations:
+        governance.workspace/profile-activation: "$activation_id"
       labels:
         app.kubernetes.io/name: ${REFINEMENT_WORKER_DEPLOYMENT}
         app.kubernetes.io/part-of: operator-orchestration-service
@@ -904,10 +931,8 @@ fi
 kubectl_cmd apply -f "${RENDERED_DIR}/broker.yaml"
 kubectl_cmd -n "${NAMESPACE}" set env deployment/${BROKER_DEPLOYMENT} \
   CALLER_ALLOWED_IDS- CALLER_AUTH_SECRETS_JSON- >/dev/null
-kubectl_cmd -n "${NAMESPACE}" rollout restart deployment/${BROKER_DEPLOYMENT} >/dev/null 2>&1 || true
 wait_for_broker_ready
 if is_refinement_catalog_composition; then
-  kubectl_cmd -n "${NAMESPACE}" rollout restart deployment/${REFINEMENT_WORKER_DEPLOYMENT} >/dev/null
   wait_for_refinement_worker_rollout
 fi
 work_design_state="$(work_design_runtime_state)"
