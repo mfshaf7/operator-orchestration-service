@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { canonicalDigest } from "../src/delivery-art/canonical-json.js";
+import { bindPublishedBranch } from "../src/delivery-art/source-retirement.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -68,9 +70,20 @@ async function repositoryFixture(t, {
       branch: "feature/968-work-session-resource-retirement",
     },
   };
-  const adapter = createDeliveryArtWorkSessionSourceAdapter({ workspaceRoot });
+  const adapter = createDeliveryArtWorkSessionSourceAdapter({ workspaceRoot, retirementRoot: path.join(workspaceRoot, "executor") });
   const ownership = prepareWorkspace ? await adapter.ensureOwnedWorktree(session) : null;
   return { adapter, ownership, remoteRoot, repoRoot, session, workspaceRoot };
+}
+
+function publication(session, head) {
+  const body = {
+    action: "publish-exact-source", remote_branch_created: true, pushed_head: head,
+    session_id: session.session_id, owner_repo: session.owner_repo,
+    landing_unit_id: session.landing_unit_id, branch: session.landing_unit.branch,
+    fetched_base: session.landing_unit.base_commit,
+    pull_request: { head_commit: head, url: "https://example.test/operator-orchestration-service/pull/968" },
+  };
+  return { ...body, state: "published", receipt_digest: canonicalDigest(body) };
 }
 
 async function mergeFixtureBranch(fixture) {
@@ -80,6 +93,9 @@ async function mergeFixtureBranch(fixture) {
   git(worktree, ["commit", "-m", "add owned resource"]);
   const head = git(worktree, ["rev-parse", "HEAD"]);
   git(worktree, ["push", "--set-upstream", "origin", fixture.session.landing_unit.branch]);
+  if (fixture.ownership.resources) {
+    fixture.ownership.resources = bindPublishedBranch(fixture.ownership.resources, fixture.session, publication(fixture.session, head));
+  }
   git(fixture.repoRoot, ["merge", "--ff-only", fixture.session.landing_unit.branch]);
   git(fixture.repoRoot, ["push", "origin", "main"]);
   return {
@@ -107,6 +123,7 @@ async function squashMergeFixtureBranch(
   git(worktree, ["commit", "-m", "add owned resource"]);
   let head = git(worktree, ["rev-parse", "HEAD"]);
   git(worktree, ["push", "--set-upstream", "origin", fixture.session.landing_unit.branch]);
+  fixture.ownership.resources = bindPublishedBranch(fixture.ownership.resources, fixture.session, publication(fixture.session, head));
 
   await writeFile(path.join(fixture.repoRoot, "unrelated.txt"), "base moved\n", "utf8");
   git(fixture.repoRoot, ["add", "unrelated.txt"]);
@@ -165,7 +182,7 @@ test("recovery generations remain valid through resource cleanup", async (t) => 
       ...structuredClone(resource.locator),
       ownership_marker: session.session_id,
     },
-    outcome: "removed",
+    outcome: resource.ownership_provenance === "session-created" ? "removed" : "retained",
   }));
   let manifest = createDeliveryArtWorkSessionResourceManifest({
     resources,
@@ -209,12 +226,15 @@ test("real Git retirement for an approved plan group resumes without repeating d
   });
   const worktree = await retirement.ensureTrackedWorktree(session);
   let manifest = store.readResourceManifest(session);
-  assert.ok(manifest.resources.every(resource => resource.ownership_provenance === "session-created"));
+  assert.deepEqual(manifest.resources.map(resource => resource.ownership_provenance), ["session-created", "session-created", "ambiguous"]);
   assert.equal(manifest.session_id, session.session_id);
   assert.equal(manifest.landing_unit_id, session.landing_unit_id);
   const reopened = createDeliveryArtWorkSessionRuntimeStore({ env });
   assert.deepEqual(reopened.readResourceManifest(session), manifest);
   const pullRequest = await mergeFixtureBranch({ ...fixture, ownership: { path: worktree } });
+  retirement.recordPublication(session, publication(session, pullRequest.head_commit));
+  manifest = reopened.readResourceManifest(session);
+  assert.equal(manifest.resources[2].ownership_provenance, "session-created");
   let resources = await fixture.adapter.planResourceRetirement({
     manifest,
     pullRequest,
@@ -476,6 +496,7 @@ test("resource retirement relocates outside its managed worktree before planning
       return currentDirectory;
     },
     workspaceRoot: fixture.workspaceRoot,
+    retirementRoot: path.join(fixture.workspaceRoot, "executor"),
   });
   const manifest = createDeliveryArtWorkSessionResourceManifest({
     resources: fixture.ownership.resources,
@@ -541,6 +562,99 @@ test("dirty worktree blocks the whole cleanup plan before any deletion", async (
   );
 });
 
+test("cleanup refuses ignored files, including when Git hides untracked files", async t => {
+  const f = await repositoryFixture(t);
+  const pullRequest = await mergeFixtureBranch(f);
+  git(f.repoRoot, ["config", "status.showUntrackedFiles", "no"]);
+  await writeFile(path.join(f.repoRoot, ".git/info/exclude"), "local-notes\n");
+  await writeFile(path.join(f.ownership.path, "local-notes"), "unique work");
+  const input = { session: f.session, manifest: f.ownership, pullRequest };
+  const plan = await f.adapter.planResourceRetirement(input);
+  assert.equal(plan[0].outcome, "blocked");
+  await assert.rejects(f.adapter.retireResource({ ...input, resource: f.ownership.resources[0] }), /ignored/);
+  assert.ok(existsSync(path.join(f.ownership.path, "local-notes")));
+});
+
+test("inconsistent Git and filesystem state or a failed branch read cannot prove absence", async t => {
+  const f = await repositoryFixture(t);
+  const pullRequest = await mergeFixtureBranch(f);
+  const adapter = createDeliveryArtWorkSessionSourceAdapter({
+    workspaceRoot: f.workspaceRoot,
+    execFileSyncImpl(executable, args, options) {
+      if (args[0] === "worktree" && args[1] === "list") return "";
+      if (args[0] === "rev-parse" && args[1] === "--verify") throw new Error("read failed");
+      return execFileSync(executable, args, options);
+    },
+  });
+  const input = { session: f.session, manifest: f.ownership, pullRequest };
+  const [worktree, local] = await adapter.planResourceRetirement(input);
+  assert.equal(worktree.outcome, "blocked");
+  assert.equal(local.outcome, "blocked");
+  assert.equal(existsSync(f.ownership.path), true);
+  await rm(f.ownership.path, { recursive: true });
+  assert.equal((await f.adapter.planResourceRetirement(input))[0].outcome, "blocked");
+});
+
+test("unproven branch publication is retained and a recreated remote cannot be retired twice", async t => {
+  const f = await repositoryFixture(t);
+  const unproven = structuredClone(f.ownership.resources);
+  const pullRequest = await mergeFixtureBranch(f);
+  const input = { session: f.session, pullRequest };
+  const proof = publication(f.session, pullRequest.head_commit);
+  assert.equal(bindPublishedBranch(unproven, f.session, { ...proof, branch: "wrong" }), unproven);
+  const unknown = (await f.adapter.planResourceRetirement({ ...input, manifest: { resources: unproven } }))[2];
+  assert.equal(unknown.outcome, "retained");
+  const remote = f.ownership.resources[2];
+  await f.adapter.retireResource({ ...input, resource: remote });
+  const removed = (await f.adapter.planResourceRetirement({ ...input, manifest: f.ownership }))[2];
+  assert.equal(removed.outcome, "removed");
+  git(f.repoRoot, ["push", "origin", f.session.landing_unit.branch]);
+  // Old plan on disk, e.g. Git succeeded and its caller lost the reply.
+  const reopened = createDeliveryArtWorkSessionSourceAdapter({
+    workspaceRoot: f.workspaceRoot, retirementRoot: path.join(f.workspaceRoot, "executor"),
+  });
+  const [uncertain] = await reopened.planResourceRetirement({ ...input, manifest: { resources: [remote] } });
+  assert.equal(uncertain.outcome, "blocked");
+  await assert.rejects(reopened.retireResource({ ...input, resource: remote }), /previous removal/i);
+  const [replay] = await f.adapter.planResourceRetirement({ ...input, manifest: { resources: [removed] } });
+  assert.deepEqual(replay, removed);
+  await f.adapter.retireResource({ ...input, resource: replay });
+  assert.equal(git(f.repoRoot, ["ls-remote", "--heads", "origin", f.session.landing_unit.branch]).split(/\s+/)[0], pullRequest.head_commit);
+});
+
+test("a lost acknowledgement and a reused local name cannot repeat a removal", async t => {
+  const f = await repositoryFixture(t);
+  const pullRequest = await mergeFixtureBranch(f);
+  const input = { session: f.session, pullRequest };
+  const [worktree, branch] = f.ownership.resources;
+  for (const resource of [worktree, branch]) {
+    await f.adapter.retireResource({ ...input, resource });
+  }
+  git(f.repoRoot, ["worktree", "add", "-b", f.session.landing_unit.branch, f.ownership.path, pullRequest.head_commit]);
+  const reopened = createDeliveryArtWorkSessionSourceAdapter({
+    workspaceRoot: f.workspaceRoot, retirementRoot: path.join(f.workspaceRoot, "executor"),
+  });
+  const plan = await reopened.planResourceRetirement({ ...input, manifest: f.ownership });
+  for (const resource of [worktree, branch]) {
+    assert.match(plan.find(entry => entry.resource_id === resource.resource_id).last_error, /previous removal/i);
+    await assert.rejects(reopened.retireResource({ ...input, resource }), /previous removal/i);
+  }
+  assert.equal(git(f.ownership.path, ["rev-parse", "HEAD"]), pullRequest.head_commit);
+});
+
+test("retirement cannot proceed if the private attempt record cannot be created", async t => {
+  const f = await repositoryFixture(t);
+  const pullRequest = await mergeFixtureBranch(f);
+  const args = {session: f.session, pullRequest, resource: f.ownership.resources[0]};
+  const invalid = path.join(f.workspaceRoot, "invalid-state");
+  await symlink(f.repoRoot, invalid, "dir");
+  for (const retirementRoot of [invalid, null]) {
+    const source = createDeliveryArtWorkSessionSourceAdapter({workspaceRoot:f.workspaceRoot, retirementRoot});
+    await assert.rejects(source.retireResource(args), /private/i);
+    assert.ok(existsSync(f.ownership.path));
+  }
+});
+
 test("remote inspection failure blocks cleanup instead of claiming removal", async (t) => {
   const fixture = await repositoryFixture(t);
   const pullRequest = await mergeFixtureBranch(fixture);
@@ -586,6 +700,7 @@ test("remote branch retirement preserves a head that changes after inspection", 
   let raced = false;
   const racingAdapter = createDeliveryArtWorkSessionSourceAdapter({
     workspaceRoot: fixture.workspaceRoot,
+    retirementRoot: path.join(fixture.workspaceRoot, "executor"),
     execFileSyncImpl(executable, args, options) {
       if (!raced && args[0] === "push" && args.includes("--delete")) {
         raced = true;
@@ -640,6 +755,7 @@ test("local branch retirement preserves a head that changes after inspection", a
   let raced = false;
   const racingAdapter = createDeliveryArtWorkSessionSourceAdapter({
     workspaceRoot: fixture.workspaceRoot,
+    retirementRoot: path.join(fixture.workspaceRoot, "executor"),
     execFileSyncImpl(executable, args, options) {
       if (!raced && args[0] === "update-ref" && args[1] === "-d") {
         raced = true;
@@ -745,6 +861,19 @@ test("managed session state is removable only below its owned allowlist", async 
   assert.equal(store.inspectManagedResource(session, resource).outcome, "eligible");
   store.retireManagedResource(session, resource);
   assert.equal(existsSync(managedRoot), false);
+  const unrelated = path.join(root, "other");
+  await mkdir(unrelated);
+  await writeFile(path.join(unrelated, ".ownership.json"), JSON.stringify({ session_id: session.session_id }));
+  await symlink(unrelated, managedRoot, "dir");
+  assert.equal(store.inspectManagedResource(session, resource).outcome, "blocked");
+  assert.throws(() => store.retireManagedResource(session, resource));
+  assert.ok(existsSync(path.join(unrelated, ".ownership.json")));
+  await rm(managedRoot);
+  await mkdir(managedRoot);
+  await writeFile(path.join(managedRoot, ".ownership.json"), JSON.stringify({ session_id: session.session_id }));
+  assert.throws(() => store.retireManagedResource(session, resource), /previous removal/i);
+  store.retireManagedResource(session, { ...resource, outcome: "removed" });
+  assert.ok(existsSync(managedRoot));
 
   const outside = structuredClone(resource);
   outside.locator.relative_path = "sessions/unowned";
@@ -756,6 +885,7 @@ test("receipt replay repairs its alias index before active session removal", asy
     session_id: "work-session:delivery-958:delivery-958-work-item-968",
   };
   const receipt = { receipt_id: `cleanup-receipt:${session.session_id}` };
+  const archive = { cleanup: { state: "complete" } };
   let indexRepaired = false;
   let sessionRemoved = false;
   const retirement = createDeliveryArtWorkSessionResourceRetirementController({
@@ -771,6 +901,8 @@ test("receipt replay repairs its alias index before active session removal", asy
       inspectManagedResource() {},
       readArtifact() {},
       readCleanupReceiptByAlias() {},
+      readBySessionId() { return session; },
+      readCleanupManifestBySessionId() { return archive; },
       readCleanupReceiptBySessionId() {
         return receipt;
       },
@@ -785,7 +917,7 @@ test("receipt replay repairs its alias index before active session removal", asy
         indexRepaired = true;
         return value;
       },
-      writeCleanupManifest() {},
+      writeCleanupManifest(_session, value) { assert.equal(value, archive); },
       writeResourceManifest() {},
       writeSession() {},
     },

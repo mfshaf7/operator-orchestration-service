@@ -150,6 +150,28 @@ export async function scanFinalizedDeliveryReviews({ deliveryId, listReferences,
   return { unavailable: unavailable || references.length > 64 };
 }
 
+export async function readClosedWorkReviews({ receipts, packets = new Map(), ...options }) {
+  if (receipts.length === 0) return { review: null, unavailable: false };
+  if (receipts.length === 1) return readClosedWorkReview({ ...options, receipt: receipts[0], packets });
+  const reviews = [];
+  // One session at a time, sharing the bounded packet reads across related items.
+  for (const receipt of receipts) {
+    const result = await readClosedWorkReview({ ...options, receipt, packets }).catch(() => null);
+    if (result?.review) reviews.push(result.review);
+  }
+  const unavailable = reviews.length !== receipts.length;
+  const distinct = key => [...new Set(reviews.flatMap(review => review[key]))];
+  return {
+    unavailable,
+    review: reviews.length ? {
+      covered_work_item_ids: distinct("covered_work_item_ids"),
+      pull_request_urls: distinct("pull_request_urls"),
+      verification_recorded: !unavailable && reviews.every(review => review.verification_recorded),
+      passed_checks: unavailable ? [] : distinct("passed_checks"),
+    } : null,
+  };
+}
+
 export async function readCompletedChildReviewLinks({ context, deliveryId, store, resolveArtifact, listReferences }) {
   const children = (context.previously_completed_related_items ?? [])
     .filter(({ item, relation }) => relation === "completed_child" &&
@@ -177,17 +199,18 @@ export async function readCompletedChildReviewLinks({ context, deliveryId, store
       const batch = children.slice(index, index + 4);
       const results = await Promise.allSettled(batch.map(async ({ item }) => {
         const workItemId = `work-item-${item.id}`;
-        return readClosedWorkReview({
-          receipt: store.readCleanupReceiptByAlias(workItemId), deliveryId, workItemId, resolveArtifact, packets,
+        return readClosedWorkReviews({
+          receipts: store.readCleanupReceiptsByAlias(workItemId, deliveryId), deliveryId, workItemId, resolveArtifact, packets,
         });
       }));
       for (const [offset, result] of results.entries()) {
         const child = batch[offset].item;
-        if (result.status === "rejected" || result.value.unavailable) {
+        if (result.status === "rejected") {
           unavailable.add(child.id);
           continue;
         }
         add(child, result.value.review?.pull_request_urls ?? []);
+        if (result.value.unavailable && !covered.has(child.id)) unavailable.add(child.id);
       }
     }
   } else for (const { item } of children) unavailable.add(item.id);

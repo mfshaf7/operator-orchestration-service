@@ -38,6 +38,7 @@ test("project settings use the authorized source context, keep inspection read-o
     options: { variable_names: ["APP_MODE"], run_ports: [3000], embedding_origins: [], resources, max_data_mib: 32 },
     settings: { development_variables: [], resources, run_port: 3000, data_mib: 0, embedding_origin: null } };
   let closed = false;
+  let retiring = false;
   let mismatched = false;
   let saveCount = 0;
   let controlCount = 0;
@@ -83,7 +84,7 @@ test("project settings use the authorized source context, keep inspection read-o
   const management = createProjectRuntime({
     root: f.root, rawBindings: JSON.stringify([binding]), provider,
     operatorBindings: { [identity.callerId]: identity.operatorId },
-    delivery: { async read() { return { state: closed ? "closed" : "source-work", session_id: sessionId,
+    delivery: { async read() { return { state: closed ? "closed" : retiring ? "cleanup-blocked" : "source-work", session_id: sessionId,
       covered_work_item_ids: [workItemId], cleanup_receipt: closed ? { closed_by: identity.operatorId } : null }; } },
   });
   const callerSecret = "project-runtime-settings-test-caller-secret";
@@ -145,6 +146,11 @@ test("project settings use the authorized source context, keep inspection read-o
   assert.equal(stopped.status, 202);
   assert.equal(stopped.result.command_id, stop.command_id);
   assert.equal(controlCount, 1);
+  retiring = true;
+  assert.equal((await request("/settings")).result.read_only, true);
+  assert.equal((await send("/settings", command)).status, 409);
+  assert.equal((await send("/instance/control", { command_id: "stop:retiring", action: "stop", expected_revision: 1 })).status, 409);
+  retiring = false;
   closed = true;
   assert.equal((await request("/settings")).result.read_only, true);
   assert.equal((await send("/settings", command)).status, 409);

@@ -1868,9 +1868,15 @@ export function createDeliveryArtWorkSessionController({
     };
   }
 
-  function cleanupResult({ manifest, session, state, workItemId }) {
+  function cleanupResult({ manifest, session, state, workItemId, error }) {
+    const nextAction = cleanupNextAction(workItemId, state);
+    if (error && manifest?.cleanup.state !== "blocked") {
+      nextAction.reason = "Closing this session is blocked. Check the saved cleanup evidence and retry close.";
+    } else if (manifest?.cleanup.state === "complete") {
+      nextAction.reason = "Resource cleanup finished. Retry close to finish recording the result and retiring the session.";
+    }
     return resultEnvelope({
-      nextAction: cleanupNextAction(workItemId, state),
+      nextAction,
       resourceManifest: manifest,
       session,
       state,
@@ -1896,6 +1902,7 @@ export function createDeliveryArtWorkSessionController({
   function terminalCleanupResult(retirement, workItemId, nextAction) {
     if (retirement.state === "cleanup-blocked") {
       return cleanupResult({
+        error: retirement.error,
         manifest: retirement.manifest,
         session: retirement.session,
         state: retirement.state,
@@ -1952,14 +1959,9 @@ export function createDeliveryArtWorkSessionController({
       session.session_id,
     );
     if (cleanupReceipt) {
-      const followUp = await completionFollowUp(cleanupReceipt.delivery_id);
-      return resultEnvelope({
-        cleanupReceipt,
-        nextAction: followUp.next_action,
-        session: { ...session, state: "closed" },
-        state: "closed",
-        workItemId,
-      });
+      // A receipt can precede index repair and removal of this active session.
+      return cleanupResult({ manifest: retirementController.readManifest(session),
+        session, state: "cleanup-blocked", workItemId });
     }
     const current = knownCurrent ?? await continuation(workItemId);
     const currentContexts = await coveredContexts(session, workItemId, current);
@@ -2557,10 +2559,16 @@ export function createDeliveryArtWorkSessionController({
     const target = targetItem(current);
     const closed = CLOSED_ART_STATES.has(String(target.status).toLowerCase());
     if (closed) {
-      const receipt = retirementController.readReceiptByAlias(workItemId);
-      if (receipt) {
-        const followUp = await completionFollowUp(receipt.delivery_id);
-        return resultEnvelope({ cleanupReceipt: receipt, context: current, nextAction: followUp.next_action, state: "closed", workItemId });
+      const receipts = store.readCleanupReceiptsByAlias(workItemId, current.delivery_id);
+      if (receipts.length) {
+        const followUp = await completionFollowUp(current.delivery_id);
+        const result = resultEnvelope({ cleanupReceipt: receipts.length === 1 ? receipts[0] : null,
+          context: current, nextAction: followUp.next_action, state: "closed", workItemId });
+        if (receipts.length > 1) {
+          result.cleanup_history = receipts.map(({ session_id, landing_unit_id, finalized_at, outcome }) =>
+            ({ session_id, landing_unit_id, finalized_at, outcome }));
+        }
+        return result;
       }
     }
     return resultEnvelope({
@@ -2620,6 +2628,9 @@ export function createDeliveryArtWorkSessionController({
           );
         }
         const current = await statusForSession(session, workItemId);
+        if (["cleanup-blocked", "cleanup-required", "closed"].includes(current.state)) {
+          return postMerge ? null : current;
+        }
         if (!postMerge && current.operating_verification) {
           throw new DeliveryArtWorkSessionError("delivery_art_operating_verifier_binding_changed",
             "Review the original merge and the current verifier before running these cases.");
@@ -2691,6 +2702,7 @@ export function createDeliveryArtWorkSessionController({
           const published = await sourceAdapter.publishAgentSource(session);
           if (published?.state === "published" && published.pull_request?.state === "open" &&
               published.pushed_head === published.pull_request.head_commit) {
+            retirementController.recordPublication(session, published);
             onPublished?.(published.pull_request);
           }
           reconciled = await lifecycleController.reconcile(plan);

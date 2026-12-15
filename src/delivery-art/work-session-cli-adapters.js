@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { parseDocument } from "yaml";
 
 import { canonicalDigest } from "./canonical-json.js";
+import { beginRemoval, previousRemoval } from "./resource-retirement-attempt.js";
 import { createAgentSourceIdentityAdapter, readLegacySourceRepository } from "./agent-source-identity.js";
 import { createCanonicalSourceRepositoryReader } from "./source-repository-admission.js";
 import { createConfiguredHostInstanceSourceReader } from "../instance-records/host-source-reader.js";
@@ -78,7 +79,7 @@ function command(execFileSyncImpl, args, cwd) {
     }) ?? "").trim();
   } catch (error) {
     const detail = String(error?.stderr ?? error?.stdout ?? error?.message ?? "").trim();
-    throw new Error(`git ${args.join(" ")} failed: ${detail}`);
+    throw new Error(`git ${args.join(" ")} failed: ${detail}`, { cause: error });
   }
 }
 
@@ -124,6 +125,8 @@ function parseWorktrees(output) {
       current.head = line.slice("HEAD ".length);
     } else if (current && line.startsWith("branch refs/heads/")) {
       current.branch = line.slice("branch refs/heads/".length);
+    } else if (current && (line === "locked" || line.startsWith("locked "))) {
+      current.locked = true;
     }
   }
   if (current) {
@@ -142,6 +145,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
   sourceGitReader = null,
   projectSnapshotRoot = null,
   projectWorkSessionStore = null,
+  retirementRoot = null,
   workspaceRoot,
 } = {}) {
   if (!workspaceRoot) {
@@ -177,19 +181,25 @@ export function createDeliveryArtWorkSessionSourceAdapter({
   }
 
   function localBranchHead(repoRoot, branch) {
-    const result = optionalCommand(
-      execFileSyncImpl,
-      ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`],
-      repoRoot,
-    );
-    return result.ok ? result.output : null;
+    const ref = `refs/heads/${branch}`;
+    try {
+      command(execFileSyncImpl, ["show-ref", "--verify", "--quiet", ref], repoRoot);
+    } catch (error) {
+      if (error.cause?.status === 1 && !error.cause.signal && !String(error.cause.stderr ?? "").trim()) return null;
+      throw error;
+    }
+    const head = command(execFileSyncImpl, ["rev-parse", "--verify", `${ref}^{commit}`], repoRoot);
+    if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("Cannot verify the local branch head.");
+    return head;
   }
 
   function remoteBranchHead(repoRoot, remote, branch) {
     const bound = ownerLocations.get(repoRoot);
     if (bound?.location) {
       if (remote !== "origin" || typeof sourceGitReader !== "function") throw new Error("Private source requires its exact authenticated read connection.");
-      return sourceGitReader({ ownerRepo: bound.ownerRepo, action: "ref", branch }).remote_commit;
+      const head = sourceGitReader({ ownerRepo: bound.ownerRepo, action: "ref", branch }).remote_commit;
+      if (head !== null && !/^[0-9a-f]{40}$/.test(head)) throw new Error("Cannot verify the private branch head.");
+      return head;
     }
     const output = command(
       execFileSyncImpl,
@@ -199,7 +209,9 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     if (!output) {
       return null;
     }
-    return output.split(/\s+/)[0] ?? null;
+    const [head, ref, extra] = output.split(/\s+/);
+    if (extra || ref !== `refs/heads/${branch}` || !/^[0-9a-f]{40}$/.test(head)) throw new Error("Cannot verify the remote branch head.");
+    return head;
   }
 
   async function readTechnicalPlanSource({ kind, ownerRepo, baseRef, revision, filePath, field }) {
@@ -449,11 +461,8 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     const head = command(execFileSyncImpl, ["rev-parse", "HEAD"], target);
     const worktreeProvenance = createdWorktree ? "session-created" : "ambiguous";
     const branchProvenance = createdBranch ? "session-created" : "pre-existing";
-    const remoteProvenance = createdBranch && !remoteBefore
-      ? "session-created"
-      : remoteBefore
-        ? "pre-existing"
-        : "ambiguous";
+    // Only a successful push can prove that this session created a remote ref.
+    const remoteProvenance = remoteBefore ? "pre-existing" : "ambiguous";
     return {
       path: target,
       resources: resourceSnapshot({
@@ -493,7 +502,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
         remoteProvenance: remoteHead ? "pre-existing" : "ambiguous",
         session,
         target,
-        worktreeProvenance: existing ? "ambiguous" : "ambiguous",
+        worktreeProvenance: "ambiguous",
       }),
     };
   }
@@ -624,12 +633,14 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     );
     const pullRequest = await inspectPullRequest(session);
     const changedFiles = worktree
-      ? command(execFileSyncImpl, ["status", "--porcelain"], worktree.path)
+      ? retirementStatus(worktree.path)
         .split("\n")
         .filter(Boolean)
         .map((line) => line.slice(3))
       : [];
     const reasons = [];
+    if (worktree && path.resolve(worktree.path) !== expectedWorktreePath(session)) reasons.push("unexpected-worktree");
+    if (!worktree && worktreePresent(expectedWorktreePath(session))) reasons.push("unlisted-worktree");
     if (changedFiles.length > 0) reasons.push("worktree-has-changes");
     if (worktree?.head && worktree.head !== session.landing_unit.base_commit) {
       reasons.push("worktree-head-advanced");
@@ -667,8 +678,16 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     const owned = (resourceType) => resources.find((resource) =>
       resource.resource_type === resourceType &&
       resource.ownership_provenance === "session-created" &&
+      resource.retention_class === "retire-on-terminal-close" &&
+      resource.locator?.repo === session.owner_repo &&
+      !["removed", "retained"].includes(resource.outcome) &&
       resource.locator?.ownership_marker === session.session_id);
     const worktreeResource = owned("git-worktree");
+    const branchResource = owned("git-local-branch");
+    if (branchResource && (branchResource.locator.branch !== session.landing_unit.branch ||
+        (proof.worktree_present && !worktreeResource))) {
+      throw new Error("Cannot retire a pristine branch without exact worktree and branch ownership.");
+    }
     if (worktreeResource) {
       if (proof.worktree_present) {
         const target = managedWorktree(
@@ -682,6 +701,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
           error.code = "delivery_art_work_session_reconstruction_worktree_active";
           throw error;
         }
+        beginRemoval(retirementRoot, session, worktreeResource);
         command(execFileSyncImpl, ["worktree", "remove", "--", target], repoRoot);
         outcomes.push({ resource_type: "git-worktree", outcome: "removed" });
       } else {
@@ -690,9 +710,10 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     } else {
       outcomes.push({ resource_type: "git-worktree", outcome: "retained" });
     }
-    const branchResource = owned("git-local-branch");
     if (branchResource) {
       if (localBranchHead(repoRoot, session.landing_unit.branch)) {
+        if (await resolveWorktree(session)) throw new Error("The local branch is still checked out.");
+        beginRemoval(retirementRoot, session, branchResource);
         command(execFileSyncImpl, [
           "update-ref",
           "-d",
@@ -1412,8 +1433,10 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     return { ...resource, locator, outcome: "removed", last_error: null };
   }
 
-  function eligible(resource, locator) {
-    return { ...resource, locator, outcome: "eligible", last_error: null };
+  function eligible(session, resource, locator) {
+    const prior = previousRemoval(retirementRoot, session, resource);
+    return prior ? blocked(resource, prior, locator)
+      : { ...resource, locator, outcome: "eligible", last_error: null };
   }
 
   function managedWorktree(session, relativePath) {
@@ -1423,6 +1446,22 @@ export function createDeliveryArtWorkSessionSourceAdapter({
       throw new Error("worktree path is outside the session allowlist");
     }
     return target;
+  }
+
+  function worktreePresent(target) {
+    const info = lstatSync(target, { throwIfNoEntry: false });
+    if (!info) return false;
+    if (!info.isDirectory() || realpathSync(target) !== path.join(realpathSync(workspaceRoot), workspaceRelativePath(target))) {
+      throw new Error("Worktree path is not a regular managed directory.");
+    }
+    return true;
+  }
+
+  function retirementStatus(target) {
+    if (!worktreePresent(target)) throw new Error("Registered worktree directory is missing.");
+    return command(execFileSyncImpl, [
+      "status", "--porcelain", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none",
+    ], target);
   }
 
   function currentInside(target) {
@@ -1548,6 +1587,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
   }
 
   function planGitResource({ pullRequest, resource, session }) {
+    if (["removed", "retained"].includes(resource.outcome)) return resource;
     if (
       resource.ownership_provenance !== "session-created" ||
       resource.retention_class !== "retire-on-terminal-close"
@@ -1556,6 +1596,13 @@ export function createDeliveryArtWorkSessionSourceAdapter({
     }
     if (resource.locator.ownership_marker !== session.session_id) {
       return blocked(resource, "ownership marker does not match the work session");
+    }
+    const { locator, resource_type: type } = resource;
+    if (locator.repo !== session.owner_repo ||
+        (type !== "git-worktree" && locator.branch !== session.landing_unit.branch) ||
+        (type === "git-local-branch" && locator.base_ref !== session.landing_unit.base_ref) ||
+        (type === "git-remote-branch" && locator.remote !== "origin")) {
+      return blocked(resource, "resource location no longer matches the work session");
     }
     const repoRoot = canonicalRepo(resource.locator.repo);
     if (resource.resource_type === "git-worktree") {
@@ -1568,24 +1615,25 @@ export function createDeliveryArtWorkSessionSourceAdapter({
       const entry = parseWorktrees(
         command(execFileSyncImpl, ["worktree", "list", "--porcelain"], repoRoot),
       ).find((worktree) => path.resolve(worktree.path) === target);
-      if (!entry || !existsSync(target)) {
-        return removed(resource);
-      }
+      const present = worktreePresent(target);
+      if (!entry && !present) return removed(resource);
+      if (!entry || !present) return blocked(resource, "Git and the filesystem disagree about this worktree");
+      if (entry.locked) return blocked(resource, "worktree is locked");
       if (entry.branch !== session.landing_unit.branch) {
         return blocked(resource, "worktree branch no longer matches the session");
       }
       if (currentInside(target)) {
         return blocked(resource, "worktree is active for the current process");
       }
-      const dirty = command(execFileSyncImpl, ["status", "--porcelain"], target);
+      const dirty = retirementStatus(target);
       if (dirty) {
-        return blocked(resource, "worktree contains uncommitted changes");
+        return blocked(resource, "worktree contains uncommitted changes or ignored files");
       }
       const head = command(execFileSyncImpl, ["rev-parse", "HEAD"], target);
-      if (pullRequest?.head_commit && pullRequest.head_commit !== head) {
+      if (entry.head !== head || (pullRequest?.head_commit && pullRequest.head_commit !== head)) {
         return blocked(resource, "worktree head does not match the merged pull request");
       }
-      return eligible(resource, {
+      return eligible(session, resource, {
         ...resource.locator,
         expected_head_commit: head,
       });
@@ -1629,7 +1677,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
           return blocked(resource, squashProof.reason, locator);
         }
       }
-      return eligible(resource, locator);
+      return eligible(session, resource, locator);
     }
     if (resource.resource_type === "git-remote-branch") {
       if (pullRequest?.state !== "merged" || !pullRequest.url || !pullRequest.head_commit) {
@@ -1648,6 +1696,9 @@ export function createDeliveryArtWorkSessionSourceAdapter({
       if (!head) {
         return removed(resource, locator);
       }
+      if (resource.locator.pull_request_ref !== pullRequest.url) {
+        return blocked(resource, "remote branch creation is unconfirmed for this pull request");
+      }
       if (head !== pullRequest.head_commit) {
         return blocked(
           resource,
@@ -1655,7 +1706,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
           locator,
         );
       }
-      return eligible(resource, locator);
+      return eligible(session, resource, locator);
     }
     return blocked(resource, `unsupported Git resource type: ${resource.resource_type}`);
   }
@@ -1674,6 +1725,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
   }
 
   async function retireResource({ pullRequest, resource, session }) {
+    if (["removed", "retained"].includes(resource.outcome)) return;
     const planned = planGitResource({ pullRequest, resource, session });
     if (planned.outcome === "removed") {
       return;
@@ -1687,10 +1739,13 @@ export function createDeliveryArtWorkSessionSourceAdapter({
         session,
         planned.locator.workspace_relative_path,
       );
+      beginRemoval(retirementRoot, session, planned);
       command(execFileSyncImpl, ["worktree", "remove", "--", target], repoRoot);
       return;
     }
     if (planned.resource_type === "git-local-branch") {
+      if (await resolveWorktree(session)) throw new Error("The local branch is still checked out.");
+      beginRemoval(retirementRoot, session, planned);
       command(
         execFileSyncImpl,
         [
@@ -1704,6 +1759,7 @@ export function createDeliveryArtWorkSessionSourceAdapter({
       return;
     }
     if (planned.resource_type === "git-remote-branch") {
+      beginRemoval(retirementRoot, session, planned);
       command(
         execFileSyncImpl,
         [

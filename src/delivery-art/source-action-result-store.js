@@ -27,7 +27,8 @@ const REPLAYABLE_ACTIONS = new Set([
 function isReplayableResult(action, result) {
   if (!REPLAYABLE_ACTIONS.has(action)) return false;
   if (action === "bootstrap.ensure-owned-worktree") return typeof result?.path === "string" && Array.isArray(result.resources) &&
-    result.resources.length === 3 && result.resources.every(resource => resource.ownership_provenance === "session-created");
+    result.resources.length === 3 && result.resources.every(resource => resource.ownership_provenance === "session-created" ||
+      (resource.resource_type === "git-remote-branch" && resource.ownership_provenance === "ambiguous" && resource.retention_class === "policy-retained"));
   if (action === "lifecycle.acquire-evidence") {
     return result?.artifact_type === "delivery_art_owner_evidence_receipt" &&
       Array.isArray(result.results) &&

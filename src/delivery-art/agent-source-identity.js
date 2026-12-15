@@ -892,7 +892,7 @@ export function createAgentSourceIdentityAdapter({
           OOS_AGENT_SOURCE_CREDENTIAL_FILE: credentialPath,
         };
         const remote = `https://github.com/${repository.full_name}.git`;
-        command(
+        const pushReport = command(
           execFileSyncImpl,
           "git",
           [
@@ -1003,6 +1003,14 @@ export function createAgentSourceIdentityAdapter({
           ...(credentialPurpose ?? {}),
           action: "publish-exact-source",
           outcome: "published-for-human-review",
+          ...(session.session_id ? {
+            session_id: session.session_id,
+            owner_repo: session.owner_repo,
+            remote_branch_created: pushReport.split("\n").some(line => {
+              const [flag, refs] = line.split("\t");
+              return flag === "*" && refs?.split(":")[1] === `refs/heads/${session.landing_unit.branch}`;
+            }),
+          } : {}),
           pushed_head: source.head,
           pull_request: projectedPullRequest,
           recorded_at: clock().toISOString(),

@@ -246,7 +246,7 @@ test("native Prototype review gate binds owner CI and human head, then squash cl
     }
     throw new Error("Unexpected provider command in bounded review fixture");
   };
-  const adapter = createPrototypeSourceAdapter({ workspaceRoot: f.root, execute, agentSourceIdentity: {
+  const adapter = createPrototypeSourceAdapter({ workspaceRoot: f.root, execute, retirementRoot: path.join(f.root, "executor"), agentSourceIdentity: {
     reviewPolicy() { return { repository: "example/workspace-prototype-studio", required_reviewer_id: "owner", source_author_id: "gary[bot]" }; },
     assertHumanMergeAuthority() { return { reviewer_id: "owner" }; },
   } });
@@ -260,10 +260,27 @@ test("native Prototype review gate binds owner CI and human head, then squash cl
   const forged = structuredClone(owned.resources); forged[1].locator.branch = "main";
   await assert.rejects(adapter.retireSourceResources({ ...input, resources: forged }), { code: "prototype_source_authoring_resource_binding_invalid" });
   assert.equal(git(f.repo, "rev-parse", `refs/heads/${branch}`), head);
-  const retired = await adapter.retireSourceResources({ ...input, resources: owned.resources });
+  const unverified = await adapter.retireSourceResources({ ...input, resources: owned.resources });
+  assert.equal(unverified.complete, false);
+  assert.equal(git(owned.path, "rev-parse", "HEAD"), head);
+  const body = { action: "publish-exact-source", remote_branch_created: true, pushed_head: head,
+    session_id: f.record.session.session_id, owner_repo: f.record.session.owner_repo,
+    landing_unit_id: f.record.session.landing_unit_id, branch, fetched_base: f.record.session.landing_unit.base_commit,
+    pull_request: { head_commit: head, url } };
+  const publication = { ...body, state: "published", receipt_digest: canonicalDigest(body) };
+  writeFileSync(path.join(owned.path, "notes.txt"), "keep");
+  assert.equal((await adapter.retireSourceResources({ ...input, resources: owned.resources, publication })).complete, false);
+  assert.equal(git(f.repo, "ls-remote", "--heads", "origin", branch).split(/\s+/)[0], head);
+  rmSync(path.join(owned.path, "notes.txt"));
+  const retired = await adapter.retireSourceResources({ ...input, resources: owned.resources, publication });
   assert.equal(retired.complete, true); assert.equal(retired.resources.every(value => value.outcome === "removed"), true);
   assert.throws(() => git(f.repo, "show-ref", "--verify", `refs/heads/${branch}`));
   assert.equal(git(f.repo, "ls-remote", "--heads", "origin", branch), "");
+  git(f.repo, "push", "origin", head + ":refs/heads/" + branch);
+  const replay = await adapter.retireSourceResources({ ...input, resources: owned.resources, publication });
+  assert.equal(replay.complete, false);
+  assert.match(replay.resources.find(row => row.resource_type === "git-remote-branch").last_error, /previous removal/i);
+  assert.equal(git(f.repo, "ls-remote", "--heads", "origin", branch).split(/\s+/)[0], head);
   assert.equal(git(f.repo, "show", "main:prototypes/sample/index.html"), changeSet(f).operations[0].content.trim());
   assert.equal(git(f.repo, "status", "--porcelain"), "");
 });

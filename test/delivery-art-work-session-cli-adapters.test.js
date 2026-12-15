@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp } from "../test-fixtures/temporary-directory.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -288,6 +289,7 @@ test("source adapter reconstructs a planned branch after worktree cleanup", asyn
 
   const adapter = createDeliveryArtWorkSessionSourceAdapter({
     workspaceRoot,
+    retirementRoot: path.join(workspaceRoot, "executor"),
     execFileSyncImpl(command, args, options) {
       if (command === "gh") return "[]";
       return execFileSync(command, args, options);
@@ -526,6 +528,7 @@ test("source adapter reconstructs a planned branch after worktree cleanup", asyn
   );
   const reconstructedPath = await adapter.ensureWorktree(session);
   assert.equal(reconstructedPath, firstPath);
+  await assert.rejects(adapter.retirePristineSession({ resources: owned.resources, session }), /previous removal/i);
   assert.equal(git(reconstructedPath, ["rev-parse", "--abbrev-ref", "HEAD"]), session.landing_unit.branch);
   await writeFile(path.join(reconstructedPath, "changed.txt"), "changed\n", "utf8");
   const changed = await adapter.inspectPristineSession(session);

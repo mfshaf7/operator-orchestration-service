@@ -3,11 +3,26 @@ import {
   createDeliveryArtWorkSessionCleanupReceipt,
   createDeliveryArtWorkSessionResourceManifest,
   prepareDeliveryArtWorkSessionCleanup,
-  recordDeliveryArtWorkSessionCleanupFailure,
   recordDeliveryArtWorkSessionResourceOutcome,
   startDeliveryArtWorkSessionCleanup,
 } from "./work-session-resource-retirement.js";
 import { artifactContentDigest } from "./contracts.js";
+import { canonicalDigest } from "./canonical-json.js";
+import { bindPublishedBranch } from "./source-retirement.js";
+
+const finished = resource => ["removed", "retained"].includes(resource.outcome);
+
+// The previous error handler could advance the live copy once after archiving
+// the exact terminal manifest. Accept only that specific bookkeeping change.
+function agreesWithArchive(active, archived) {
+  if (active.cleanup.state === "complete") return canonicalDigest(active) === canonicalDigest(archived);
+  return active.generation === archived.generation + 1 &&
+    active.cleanup.state === "running" && Boolean(active.cleanup.last_error) &&
+    canonicalDigest({
+      ...active, generation: archived.generation, updated_at: archived.updated_at,
+      cleanup: { ...active.cleanup, state: "complete", last_error: null },
+    }) === canonicalDigest(archived);
+}
 
 function assertAdapter(adapter, methods, name) {
   for (const method of methods) {
@@ -33,6 +48,8 @@ export function createDeliveryArtWorkSessionResourceRetirementController({
   assertAdapter(store, [
     "inspectManagedResource",
     "readArtifact",
+    "readBySessionId",
+    "readCleanupManifestBySessionId",
     "readCleanupReceiptByAlias",
     "readCleanupReceiptBySessionId",
     "readResourceManifest",
@@ -142,11 +159,14 @@ export function createDeliveryArtWorkSessionResourceRetirementController({
   }
 
   function blockRetirement(manifest, message) {
-    return manifest.resources.map((resource) =>
-      resource.ownership_provenance === "session-created" &&
-      resource.retention_class === "retire-on-terminal-close"
-        ? { ...resource, outcome: "blocked", last_error: message }
-        : { ...resource, outcome: "retained", last_error: null });
+    return manifest.resources.map(resource => {
+      if (finished(resource)) return resource;
+      if (resource.ownership_provenance !== "session-created" ||
+          resource.retention_class !== "retire-on-terminal-close") {
+        return { ...resource, outcome: "retained", last_error: null };
+      }
+      return { ...resource, outcome: "blocked", last_error: message };
+    });
   }
 
   async function ensureTrackedWorktree(session) {
@@ -185,24 +205,76 @@ export function createDeliveryArtWorkSessionResourceRetirementController({
     return manifest;
   }
 
-  async function retire({ pullRequest, session }) {
-    const existingReceipt = store.readCleanupReceiptBySessionId(session.session_id);
-    if (existingReceipt) {
-      const terminalManifest = store.readResourceManifest(session);
-      if (terminalManifest) {
-        store.writeCleanupManifest(session, terminalManifest, existingReceipt);
-      }
-      const retainedReceipt = store.writeCleanupReceipt(session, existingReceipt);
+  function recordPublication(session, publication) {
+    const manifest = store.readResourceManifest(session);
+    if (!manifest || manifest.cleanup.close_intent) return;
+    const resources = bindPublishedBranch(manifest.resources, session, publication);
+    if (resources.some((resource, index) => resource !== manifest.resources[index])) {
+      store.writeResourceManifest(session, {
+        ...manifest, resources, generation: manifest.generation + 1, updated_at: clock().toISOString(),
+      });
+    }
+  }
+
+  function finish(session, manifest, receipt) {
+    const closed = { receipt, session: { ...session, state: "closed" }, state: "closed" };
+    let removing = false;
+    try {
+      store.writeCleanupManifest(session, manifest, receipt);
+      closed.receipt = store.writeCleanupReceipt(session, receipt);
+      removing = true;
       store.removeSession(session);
+      return closed;
+    } catch (error) {
+      // Failure to acknowledge the final removal must never recreate a session.
+      if (removing && !store.readBySessionId(session.session_id)) return closed;
+      // Only the session is blocked. Changing the completed manifest would
+      // invalidate the immutable receipt and cause deletion to be replanned.
       return {
-        receipt: retainedReceipt,
-        session: { ...session, state: "closed" },
-        state: "closed",
+        state: "cleanup-blocked", session: updateSessionState(session, "cleanup-blocked"),
+        manifest, error: error.message,
       };
     }
+  }
 
-    let manifest = await ensureManifest(session);
+  function finalize(session, manifest) {
+    return finish(session, manifest, createDeliveryArtWorkSessionCleanupReceipt({
+      clock, closedBy: session.operator.id, manifest, protectedEvidenceRefs: protectedEvidenceRefs(session),
+    }));
+  }
+
+  function persistProgress(session, manifest) {
+    try {
+      store.writeResourceManifest(session, manifest);
+      return null;
+    } catch (error) {
+      // Storage may have failed before or after rename. Report the durable
+      // version, never the generation we only tried to write.
+      return { state: "cleanup-blocked", session: updateSessionState(session, "cleanup-blocked"),
+        manifest: store.readResourceManifest(session), error: error.message };
+    }
+  }
+
+  async function retire({ pullRequest, session }) {
+    const existingReceipt = store.readCleanupReceiptBySessionId(session.session_id);
+    const archived = store.readCleanupManifestBySessionId(session.session_id);
+    const active = store.readResourceManifest(session);
+    if ((existingReceipt && !archived && !active) ||
+        (archived && (archived.cleanup.state !== "complete" || (active && !agreesWithArchive(active, archived))))) {
+      return { state: "cleanup-blocked", session: updateSessionState(session, "cleanup-blocked"),
+        manifest: active, error: "Retained cleanup evidence conflicts with the active session." };
+    }
+    if (existingReceipt) return finish(session, archived ?? active, existingReceipt);
+
+    let manifest = archived ?? active ?? await ensureManifest(session);
     const bindingError = sourceBindingError(session, pullRequest);
+    if (manifest.cleanup.state === "complete") {
+      if (bindingError) return {
+        state: "cleanup-blocked", session: updateSessionState(session, "cleanup-blocked"),
+        manifest, error: bindingError,
+      };
+      return finalize(session, manifest);
+    }
     let executionError = null;
     if (!bindingError) {
       try {
@@ -218,13 +290,19 @@ export function createDeliveryArtWorkSessionResourceRetirementController({
           pullRequest,
           session,
         });
-    resources = resources.map((resource) =>
-      resource.resource_type === "managed-session-state"
+    const planned = new Map(resources.map(resource => [resource.resource_id, resource]));
+    resources = manifest.resources.map(previous => {
+      if (finished(previous)) return previous;
+      const resource = planned.get(previous.resource_id);
+      if (!resource) throw new Error("Missing work-session resource in retirement plan.");
+      return !bindingError && !executionError && resource.resource_type === "managed-session-state"
         ? store.inspectManagedResource(session, resource)
-        : resource);
+        : resource;
+    });
     manifest = prepareDeliveryArtWorkSessionCleanup({ clock, manifest, resources });
-    store.writeResourceManifest(session, manifest);
-    if (manifest.cleanup.state === "blocked") {
+    const planError = persistProgress(session, manifest);
+    if (planError) return planError;
+    if (bindingError || executionError || manifest.cleanup.state === "blocked") {
       return {
         manifest,
         session: updateSessionState(session, "cleanup-blocked"),
@@ -233,8 +311,9 @@ export function createDeliveryArtWorkSessionResourceRetirementController({
     }
 
     manifest = startDeliveryArtWorkSessionCleanup(manifest, { clock });
-    store.writeResourceManifest(session, manifest);
-    let runningSession = updateSessionState(session, "cleanup-running");
+    const startError = persistProgress(session, manifest);
+    if (startError) return startError;
+    const runningSession = updateSessionState(session, "cleanup-running");
     const order = new Map([
       ["git-worktree", 1],
       ["git-local-branch", 2],
@@ -253,13 +332,6 @@ export function createDeliveryArtWorkSessionResourceRetirementController({
         } else {
           await sourceAdapter.retireResource({ pullRequest, resource, session });
         }
-        manifest = recordDeliveryArtWorkSessionResourceOutcome({
-          clock,
-          manifest,
-          outcome: "removed",
-          resourceId: resource.resource_id,
-        });
-        store.writeResourceManifest(session, manifest);
       } catch (error) {
         manifest = recordDeliveryArtWorkSessionResourceOutcome({
           clock,
@@ -268,46 +340,30 @@ export function createDeliveryArtWorkSessionResourceRetirementController({
           outcome: "blocked",
           resourceId: resource.resource_id,
         });
-        store.writeResourceManifest(session, manifest);
+        const failed = persistProgress(runningSession, manifest);
+        if (failed) return failed;
         return {
           manifest,
           session: updateSessionState(runningSession, "cleanup-blocked"),
           state: "cleanup-blocked",
         };
       }
+      manifest = recordDeliveryArtWorkSessionResourceOutcome({
+        clock, manifest, outcome: "removed", resourceId: resource.resource_id,
+      });
+      const failed = persistProgress(runningSession, manifest);
+      if (failed) return failed;
     }
 
     manifest = completeDeliveryArtWorkSessionCleanup(manifest, { clock });
-    store.writeResourceManifest(session, manifest);
-    const receipt = createDeliveryArtWorkSessionCleanupReceipt({
-      clock,
-      closedBy: session.operator.id,
-      manifest,
-      protectedEvidenceRefs: protectedEvidenceRefs(session),
-    });
-    try {
-      store.writeCleanupManifest(session, manifest, receipt);
-      const retainedReceipt = store.writeCleanupReceipt(session, receipt);
-      store.removeSession(session);
-      return {
-        receipt: retainedReceipt,
-        session: { ...session, state: "closed" },
-        state: "closed",
-      };
-    } catch (error) {
-      manifest = recordDeliveryArtWorkSessionCleanupFailure({
-        clock,
-        error: error.message,
-        manifest,
-      });
-      store.writeResourceManifest(session, manifest);
-      runningSession = updateSessionState(runningSession, "cleanup-blocked");
-      return { manifest, session: runningSession, state: "cleanup-blocked" };
-    }
+    const failed = persistProgress(runningSession, manifest);
+    if (failed) return failed;
+    return finalize(runningSession, manifest);
   }
 
   return {
     ensureTrackedWorktree,
+    recordPublication,
     readManifest: (session) => store.readResourceManifest(session),
     readReceiptByAlias: (alias) => store.readCleanupReceiptByAlias(alias),
     readReceiptBySessionId: (sessionId) =>

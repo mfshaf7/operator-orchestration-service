@@ -3,7 +3,8 @@ import { createDeliveryArtSourceRealizationService } from "../src/delivery-art/s
 import { loadOpenApiSpec, resolveOperation, validateValueAgainstSchema } from "../scripts/api_contract_tools.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
+import { mkdtemp } from "../test-fixtures/temporary-directory.js";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -300,7 +301,9 @@ test("retired session reads keep the exact access closure until Platform confirm
     schema_version: 1, artifact_type: "delivery-art-source-intent-binding",
     session_id: current.session_id, source_intent_ref: intentId,
   });
-  store.writeCleanupReceipt(current, { session_id: current.session_id, outcome: "complete", closed_by: current.operator.id });
+  store.writeCleanupReceipt(current, { session_id: current.session_id, outcome: "complete", closed_by: current.operator.id,
+    delivery_id: current.delivery_id, landing_unit_id: current.landing_unit_id,
+    protected_evidence_refs: ["openproject://work_packages/1024"] });
   store.removeSession(current);
   let state = "revocation-requested";
   const service = createHarness(store, { sourceCredentials: {

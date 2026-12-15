@@ -1064,9 +1064,17 @@ reads initiative closeout readiness. The returned next action either identifies
 remaining initiative work, directs the operator to satisfy closeout gates, or
 starts the separate guided initiative closeout. Resource cleanup receipts stay
 immutable; replay recomputes this follow-up from current ART truth.
-The completed session retains the exact source intent reference. When access
-closure is pending, the session can be reopened to check the original Platform
-operation. Once Platform confirms closure, the current package follow-up resumes.
+When a session has a retained source intent, reopen that session to check its
+original Platform operation. Only Platform can confirm that access ended.
+A Git cleanup receipt alone gives no assurance about access closure.
+
+Use `work status` to inspect a completed item. A single saved result appears as
+`cleanup_receipt`. Multiple results appear as `cleanup_history` in timestamp
+order, with each original session ID, work group, time and outcome. History
+cannot supply a target for a command or grant access. Readable finalized
+reviews remain visible when another review is unavailable. Treat a partial
+review as incomplete. An invalid receipt index requires reconciliation.
+Keep the receipt files, command records and original caller identity intact.
 
 Before retirement planning, the OOS source adapter establishes a canonical
 cleanup execution boundary. If `work close` was started inside its managed
@@ -1076,13 +1084,26 @@ merge guards evaluate deletion. A failed relocation enters `cleanup-blocked`
 and remains retryable; the workflow never weakens the guard or requires a
 second canonical-checkout command as its normal path.
 
-Pre-existing, ambiguous, operator-retained, and policy-retained resources are
-reported as retained. Dirty worktrees, head or ownership mismatch, unmerged
-branches, open or mismatched pull requests, repository, branch, or remote
-locator drift, unavailable remote truth, unsafe paths, and deletion or receipt
-failures stop cleanup. A partial failure leaves the active session in
-`cleanup-blocked`; rerunning the returned `work close` command revalidates only
-pending or blocked resources and does not repeat completed deletion.
+Delivery reports pre-existing, ambiguous and policy or operator retained
+resources as retained. A branch is eligible for removal on the remote only
+when the publication result binds its creation to this session and pull
+request. An empty remote lookup before work begins cannot prove creation.
+Ignored files, dirty or locked worktrees, unsafe paths, failed inspection and
+conflicting merge or ownership evidence block cleanup.
+
+For a blocked session, check the reported resource and retry the original
+`work close` after resolving the cause. The executor records a private attempt
+before each removal in the existing owner evidence directory. The broker
+does the same for managed state in the work state directory. Preserve those
+records on recovery. A retry verifies absence, skips completed outcomes and
+leaves a present resource with a previous attempt untouched, even if the
+head still matches. Verify any such resource separately before trying to
+finish the original cleanup. Never clear an attempt to force a retry.
+
+If persistence stops after the last removal, retry close to finish saving
+the original terminal evidence and retiring the session. A saved receipt
+with active coordination still present needs this final step. Preserve
+conflicting evidence and check its session, generation and digest.
 
 Local branch cleanup accepts two landed-source proofs. An ancestry-preserving
 merge keeps the direct `merge-base --is-ancestor` proof. A squash merge must
@@ -1093,8 +1114,9 @@ changes fail closed. The resource manifest refreshes its expected local-branch
 head from reviewed PR truth before recording either eligibility or a blocker.
 
 The terminal cleanup receipt is retained under the external work-session state
-root before the active session and alias index are removed. Repeated `work
-close` calls return that same receipt. ART records, Git history, WGCF and
+root before the active session and alias index are removed. An unambiguous
+repeat returns the same receipt. Several saved sessions for the same item
+require inspection and cannot be chosen by order. ART records, Git history, WGCF and
 Security evidence, Review Packets, cleanup receipts, Docker resources, and
 unrelated historical residue are outside the deletion boundary.
 

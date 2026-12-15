@@ -298,8 +298,9 @@ export function createPrototypeSourceRealizationService({ authoringService, stor
           } else {
             if (!metadata.source_intent_ref || typeof platform().stopSourceCredential !== "function") throw fail("source_stop_unavailable", "Exact owned credential revocation is required before completion.", { statusCode: 503 });
             control.revocation = await platform().stopSourceCredential({ callerId, operatorId, intentId: metadata.source_intent_ref, sessionId: metadata.session.session_id });
-            control.cleanup = await sourceExecutor.prototypeSource.retireSourceResources({ ...bound, resources: metadata.resources });
-            if (control.revocation.state !== "succeeded" || control.cleanup.complete !== true) throw fail("closure_pending", "Exact credential revocation or owned resource retirement is still pending; retained or unique source is never discarded.");
+            if (control.revocation.state !== "succeeded") throw fail("closure_pending", "Wait for source access to close before retiring the working copy.");
+            control.cleanup = await sourceExecutor.prototypeSource.retireSourceResources({ ...bound, resources: metadata.resources, publication: controls.publish.publication });
+            if (control.cleanup.complete !== true) throw fail("closure_pending", "Review the remaining source resources before retrying closure.");
           }
         });
         if (action === "publish") await authorized(metadata, input.source_intent_ref, command.command_id, effect); else await effect();

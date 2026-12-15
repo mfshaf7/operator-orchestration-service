@@ -209,8 +209,11 @@ checkout. This proves owner controls, not app readiness or Inventory admission.
    publication identity. Existing exact-head approval and merge controls apply.
 7. `POST .../close` confirms that same provider merge, exact canonical owner
    readback, credential revocation and proven owned resource retirement.
-   Canonical checkout stays in place. Dirty, unique, pre-existing or unproven
-   resources block closure rather than being discarded.
+   The canonical checkout stays in place. Dirty, unique, pre-existing or
+   unproven resources block closure. The original publication must confirm
+   creation of the remote branch. A retry verifies absence and preserves
+   any resource still present after an earlier removal attempt. Keep its
+   private attempt record and reconcile the same request.
 
 Source controls carry schema version, command id, expected current revision,
 request time and the exact PR URL/head; publish uses a null expected PR.

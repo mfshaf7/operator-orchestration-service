@@ -55,7 +55,7 @@ function sessionBindsIdentity(value) {
   const baseSessionId =
     `work-session:${value?.delivery_id}:${value?.landing_unit_id}`;
   return value?.session_id === baseSessionId ||
-    value?.session_id?.startsWith(`${baseSessionId}:r`) &&
+    typeof value?.session_id === "string" && value.session_id.startsWith(`${baseSessionId}:r`) &&
       /^:r[1-9][0-9]*$/.test(value.session_id.slice(baseSessionId.length));
 }
 
@@ -277,16 +277,6 @@ export function completeDeliveryArtWorkSessionCleanup(
 ) {
   return nextGeneration(manifest, clock, {
     cleanup: { ...manifest.cleanup, state: "complete", last_error: null },
-  });
-}
-
-export function recordDeliveryArtWorkSessionCleanupFailure({
-  clock = () => new Date(),
-  error,
-  manifest,
-}) {
-  return nextGeneration(manifest, clock, {
-    cleanup: { ...manifest.cleanup, state: "running", last_error: error },
   });
 }
 

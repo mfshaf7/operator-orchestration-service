@@ -178,8 +178,7 @@ function provider({
 function testAdapter(fixture, providerFixture, overrides = {}) {
   const execFileSyncImpl = (executable, args, options) => {
     if (executable === "git" && args[0] === "push") {
-      overrides.onPush?.({ args, options });
-      return "ok";
+      return overrides.onPush?.({ args, options }) ?? "ok";
     }
     return execFileSync(executable, args, options);
   };
@@ -422,10 +421,14 @@ test(`Agent source prepares exact authorship and publishes one exact head for hu
   let pushEnvironment = null;
   try {
     if (credentialPurpose) fixture.writeCredential({ ...fixture.credential, ...credentialPurpose });
+    fixture.session.session_id = "work-session:delivery-892:" + fixture.session.landing_unit_id;
     const adapter = testAdapter(fixture, providerFixture, {
       credentialPurpose,
-      onPush: ({ options }) => {
+      onPush: ({ args, options }) => {
         pushEnvironment = options.env;
+        assert.equal(args[1], "--porcelain");
+        const flag = credentialPurpose ? "=" : "*";
+        return `To upstream\n${flag}\t${args[3]}\t[branch]\nDone\n`;
       },
     });
     const before = await adapter.inspect({ repoRoot: fixture.repoRoot, session: fixture.session });
@@ -450,6 +453,9 @@ test(`Agent source prepares exact authorship and publishes one exact head for hu
     assert.equal(result.state, "published");
     if (credentialPurpose) assert.equal(result.purpose, credentialPurpose.purpose);
     assert.equal(result.pushed_head, head);
+    assert.equal(result.remote_branch_created, !credentialPurpose);
+    assert.equal(result.session_id, fixture.session.session_id);
+    assert.equal(result.owner_repo, fixture.session.owner_repo);
     assert.equal(result.pull_request.author, "mfshaf7-agent-gary[bot]");
     assert.equal(result.human_reviewer_id, "mfshaf7");
     assert.equal(result.secret_values_embedded, false);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp } from "../test-fixtures/temporary-directory.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -649,6 +650,7 @@ function createHarness(
     ownedWorktreeCreates() {
       return ownedWorktreeCreates;
     },
+    sourceAdapter,
     resolveBaseCalls() {
       return structuredClone(resolveBaseCalls);
     },
@@ -4269,6 +4271,141 @@ test("activated close retains ambiguous resources and replays one terminal recei
   assert.equal(reopened.next_action.code, replay.next_action.code);
 });
 
+async function readyToRetire(t) {
+  const root = await mkdtemp(path.join(tmpdir(), "oos-close-interruption-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const harness = createHarness(root, { ownedResource: true, retirementActive: true });
+  await harness.controller.start("963");
+  const decisionPath = harness.store.decisionPath("work-item-963");
+  await writeFile(decisionPath, JSON.stringify(acceptedDecision()));
+  await harness.controller.start("963", { decisionPath });
+  await harness.controller.continue("963");
+  harness.setProjection({
+    complete: false, gate: "art-closeout", next_action: null,
+    state: "art-closeout-approval-required", summary: "Ready for explicit close.",
+  });
+  return harness;
+}
+
+for (const [method, after] of [
+  ["writeCleanupManifest", false], ["writeCleanupManifest", true],
+  ["writeCleanupReceipt", false], ["writeCleanupReceipt", true],
+  ["removeSession", false], ["removeSession", true],
+]) {
+  test(`terminal cleanup resumes ${after ? "after" : "before"} ${method} without another deletion`, async t => {
+    const { controller, store, sourceAdapter, closeCalls } = await readyToRetire(t);
+    const original = store[method];
+    const session = store.readByAlias("work-item-963");
+    const sid = session.session_id;
+    const calls = [];
+    sourceAdapter.retireResource = async ({ resource }) => calls.push(resource.resource_id);
+    store[method] = (...args) => {
+      if (after) original(...args);
+      throw new Error("simulated persistence interruption");
+    };
+    const first = await controller.close("963");
+    store[method] = original;
+    const reopened = createStore(store.root);
+    const manifest = reopened.readCleanupManifestBySessionId(sid) ?? reopened.readResourceManifest(session);
+    const prior = reopened.readCleanupReceiptBySessionId(sid);
+    assert.equal(manifest.cleanup.state, "complete");
+    const active = reopened.readByAlias("work-item-963");
+    if (active) {
+      assert.equal(first.state, "cleanup-blocked");
+      assert.equal((await controller.status("963")).next_action.code, "cleanup-retry-required");
+      assert.deepEqual(reopened.readResourceManifest(session), manifest);
+    } else {
+      assert.ok(prior);
+      assert.equal((await controller.status("963")).state, "closed");
+    }
+    const done = await controller.close("963");
+    assert.equal(done.state, "closed");
+    assert.equal(closeCalls(), 1);
+    assert.equal(calls.length, 3);
+    assert.equal(new Set(calls).size, 3);
+    assert.deepEqual(reopened.readCleanupManifestBySessionId(sid), manifest);
+    assert.equal(done.cleanup_receipt.manifest.content_digest, canonicalDigest(manifest));
+    if (prior) assert.deepEqual(done.cleanup_receipt, prior);
+    assert.deepEqual(reopened.readCleanupReceiptByAlias("work-item-963"), done.cleanup_receipt);
+    assert.equal(reopened.readByAlias("work-item-963"), null);
+  });
+}
+
+for (const step of ["ready", 0, 1, 2, 3, "complete"]) {
+  for (const after of [false, true]) {
+    test(`resume ${after ? "after" : "before"} saving resource result ${step} without repeating Git or ART`, async t => {
+      const { controller, store, sourceAdapter, closeCalls } = await readyToRetire(t);
+      const removed = new Set();
+      const plan = sourceAdapter.planResourceRetirement;
+      sourceAdapter.planResourceRetirement = async input => (await plan(input)).map(entry =>
+        removed.has(entry.resource_id) ? { ...entry, outcome: "removed" } : entry);
+      sourceAdapter.retireResource = async ({ resource }) => {
+        assert.ok(!removed.has(resource.resource_id));
+        removed.add(resource.resource_id);
+      };
+      const write = store.writeResourceManifest;
+      store.writeResourceManifest = (session, manifest) => {
+        const phase = manifest.cleanup.state;
+        if (typeof step === "string" ? phase === step : phase === "running" && removed.size === step) {
+          if (after) write(session, manifest);
+          throw new Error("interrupted result acknowledgement");
+        }
+        return write(session, manifest);
+      };
+      const blocked = await controller.close("963");
+      assert.equal(blocked.state, "cleanup-blocked");
+      assert.equal(removed.size, step === "complete" ? 3 : step === "ready" ? 0 : step);
+      store.writeResourceManifest = write;
+      const result = await controller.close("963");
+      assert.equal(result.state, "closed");
+      assert.equal(removed.size, 3);
+      assert.equal(closeCalls(), 1);
+      assert.equal(result.cleanup_receipt.outcome, "complete");
+    });
+  }
+}
+
+test("an earlier interrupted terminal write recovers only when the resources match", async t => {
+  const { controller, store } = await readyToRetire(t);
+  const write = store.writeCleanupReceipt;
+  store.writeCleanupReceipt = () => { throw new Error("lost write"); };
+  await controller.close("963");
+  store.writeCleanupReceipt = write;
+  const session = store.readByAlias("work-item-963");
+  const original = store.readCleanupManifestBySessionId(session.session_id);
+  const old = { ...original, generation: original.generation + 1,
+    cleanup: { ...original.cleanup, state: "running", last_error: "previous receipt write failed" } };
+  const different = structuredClone(old);
+  different.resources[0].locator.expected_head_commit = "c".repeat(40);
+  store.writeResourceManifest(session, different);
+  assert.equal((await controller.close("963")).state, "cleanup-blocked");
+  assert.deepEqual(store.readResourceManifest(session), different);
+  assert.deepEqual(store.readCleanupManifestBySessionId(session.session_id), original);
+  store.writeResourceManifest(session, old);
+  const result = await controller.close("963");
+  assert.equal(result.state, "closed");
+  assert.equal(result.cleanup_receipt.manifest.generation, original.generation);
+});
+
+test("partial cleanup never schedules an already removed resource again", async t => {
+  const { controller, sourceAdapter, store } = await readyToRetire(t);
+  const calls = [];
+  sourceAdapter.retireResource = async ({ resource }) => {
+    calls.push(resource.resource_type);
+    if (calls.length === 2) throw new Error("retry branch");
+  };
+  assert.equal((await controller.close("963")).state, "cleanup-blocked");
+  const session = store.readByAlias("work-item-963");
+  assert.equal(store.readResourceManifest(session).resources[0].outcome, "removed");
+  const prepare = sourceAdapter.prepareResourceRetirementExecution;
+  sourceAdapter.prepareResourceRetirementExecution = async () => { throw new Error("lost connection"); };
+  assert.equal((await controller.close("963")).state, "cleanup-blocked");
+  assert.equal(store.readResourceManifest(session).resources[0].outcome, "removed");
+  sourceAdapter.prepareResourceRetirementExecution = prepare;
+  assert.equal((await controller.close("963")).state, "closed");
+  assert.deepEqual(calls, ["git-worktree", "git-local-branch", "git-local-branch", "git-remote-branch"]);
+});
+
 test("partial cleanup failure remains retryable from cleanup-blocked", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "oos-work-cleanup-retry-"));
   const harness = createHarness(root, {
@@ -4466,4 +4603,75 @@ test("resource manifests cannot redirect cleanup outside the Landing Unit", asyn
     harness.store.writeResourceManifest(replacement, replacementManifest).session_id,
     replacement.session_id,
   );
+});
+
+test("closed history preserves distinct sessions, scoped reviews and a single mutation target", async t => {
+  const { controller, store } = await readyToRetire(t);
+  const current = store.readByAlias("work-item-963");
+  const { cleanup_receipt: first } = await controller.close("963");
+  const nextId = first.session_id + ":r2";
+  const second = {
+    ...first, session_id: nextId, receipt_id: "cleanup-receipt:" + nextId,
+    protected_evidence_refs: ["openproject://work_packages/963", "wgcf://artifacts/delivery-art/sha256/" + "b".repeat(64)],
+    finalized_at: new Date(Date.parse(first.finalized_at) - 10000).toISOString(),
+    outcome: "complete-with-retained-resources",
+    resources: first.resources.map(resource => ({ ...resource,
+      retention_class: "policy-retained", ownership_provenance: "ambiguous",
+      outcome: "retained", reason: "Retained by policy" })),
+  };
+  store.writeCleanupReceipt({ ...current, session_id: nextId }, second);
+  const selected = await controller.status("963");
+  assert.equal(selected.session_id, null);
+  assert.equal(selected.landing_unit_id, null);
+  assert.equal(selected.cleanup_receipt, undefined);
+  assert.deepEqual(selected.cleanup_history, [second, first].map(({session_id, landing_unit_id, outcome, finalized_at}) =>
+    ({session_id, landing_unit_id, outcome, finalized_at})));
+  assert.throws(() => store.readCleanupReceiptsByAlias("work-item-963", "delivery-999"),
+    { code: "delivery_art_work_session_cleanup_index_corrupt", statusCode: 503 });
+  await assert.rejects(controller.close("963"), {code: "delivery_art_work_session_cleanup_alias_ambiguous", statusCode: 409});
+  let lost = false;
+  const service = createDeliveryArtWorkSessionService({
+    controller, store, resolveArtifact: async ({reference}) => {
+      const isSecond = reference.uri === second.protected_evidence_refs[1];
+      if (isSecond && lost) throw new Error("registry unavailable");
+      return { artifact: { artifact_type: "art_review_packet", status: "finalized", delivery_id: first.delivery_id,
+        operator: {id: first.closed_by}, custody: {state: "durable"}, covered_work_item_ids: ["work-item-963","work-item-999"],
+        landing_unit: {evidence_kind: "merged_pr", pr_url: "https://github.com/example/source/pull/" + (isSecond ? 2 : 1)},
+        readiness: {level: "operating-ready"}, evidence: {tests:[{name:"Source tests", result:"pass"}]} } };
+    },
+  });
+  const input = {callerId: current.caller_id, operatorId: current.operator.id, workItemId: "963"};
+  const result = await service.read(input);
+  assert.deepEqual(result.cleanup_history, selected.cleanup_history);
+  assert.deepEqual(result.closed_review, {covered_work_item_ids:["work-item-963"],
+    verification_recorded: true, passed_checks:["Source tests"],
+    pull_request_urls: ["https://github.com/example/source/pull/2", "https://github.com/example/source/pull/1"]});
+  assert.equal(result.source_authorization, undefined);
+  lost = true;
+  const partial = await service.read(input);
+  assert.equal(partial.closed_review_unavailable, true);
+  assert.equal(partial.closed_review.verification_recorded, false);
+  assert.deepEqual(partial.closed_review.pull_request_urls, ["https://github.com/example/source/pull/1"]);
+  assert.deepEqual(partial.closed_review.passed_checks, []);
+  await assert.rejects(service.execute({...input, action: "close", command:{
+    command_id:"work-session-command:close-ambiguous",expected_session_revision:current.updated_at,
+  }}), {code:"delivery_art_work_session_not_started", statusCode:409});
+  assert.deepEqual(store.readCleanupReceiptBySessionId(first.session_id), first);
+  assert.deepEqual(store.readCleanupReceiptBySessionId(nextId), second);
+});
+
+test("a missing or misbound cleanup receipt never silently selects a different session", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "oos-close-index-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createStore(root);
+  const {controller} = await readyToRetire(t);
+  const {cleanup_receipt: receipt} = await controller.close("963");
+  const alias = "work-item-964";
+  await store.writeCleanupReceipt({session_id:receipt.session_id, aliases:["work-item-963", alias]}, receipt);
+  assert.throws(() => store.readCleanupReceiptsByAlias(alias), {code:"delivery_art_work_session_cleanup_index_corrupt"});
+  const pathToIndex = path.join(root,"cleanup-receipts","index.json");
+  for (const key of [receipt.session_id,receipt.session_id + ":r2"]) {
+    await writeFile(pathToIndex, JSON.stringify({schema_version:1, aliases:{"work-item-963":[receipt.session_id,key]}}));
+    assert.throws(() => store.readCleanupReceiptsByAlias("work-item-963"), {code:"delivery_art_work_session_cleanup_index_corrupt"});
+  }
 });

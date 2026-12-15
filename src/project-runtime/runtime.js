@@ -86,16 +86,17 @@ export function createProjectRuntime({ root, rawBindings, prototype, delivery, p
       const selection = subjects.get(`delivery:${workItemId}`);
       if (!selection || !delivery?.read) throw unavailable();
       const session = await delivery.read({ callerId, operatorId, workItemId });
+      const retiring = ["cleanup-required", "cleanup-running", "cleanup-blocked"].includes(session?.state);
       const active = session?.state !== "closed" && session?.session_id && session.covered_work_item_ids?.includes(workItemId);
       const closed = session?.state === "closed" && session.cleanup_receipt?.closed_by === operatorId;
       if (!active && !closed) throw unavailable();
-      if (startingRun && closed) {
+      if (startingRun && (closed || retiring)) {
         throw new HttpError(409, "project_runtime_source_session_closed", "Open an authorized Work Session before starting a new run.");
       }
-      if (mutating && closed) {
+      if (mutating && (closed || retiring)) {
         throw new HttpError(409, "project_runtime_source_session_closed", "The completed Work Session is read-only. Open the current project before saving or controlling its instance.");
       }
-      return { binding: selection, sourceSessionId: session.session_id ?? null, readOnly: closed };
+      return { binding: selection, sourceSessionId: session.session_id ?? null, readOnly: closed || retiring };
     }
     const request = await prototype?.read({ callerId, operatorId, requestId });
     const selection = subjects.get(`prototype:${requestId}`);

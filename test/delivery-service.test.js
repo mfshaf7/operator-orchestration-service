@@ -804,12 +804,12 @@ test("Feature evidence follows completed direct children to their finalized Revi
     },
     workSessionStore: {
       readByAlias: () => null,
-      readCleanupReceiptByAlias(alias) {
+      readCleanupReceiptsByAlias(alias) {
         cleanupReads.push(alias);
-        return {
+        return [{
           delivery_id: "delivery-40", closed_by: "operator:reviewer",
           protected_evidence_refs: [`openproject://work_packages/${alias.slice("work-item-".length)}`, uri],
-        };
+        }];
       },
     },
     async resolveDeliveryArtArtifact({ reference }) {
