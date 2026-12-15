@@ -1,5 +1,6 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "./temporary-directory.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 

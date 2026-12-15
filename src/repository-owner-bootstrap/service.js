@@ -249,7 +249,7 @@ export function createRepositoryOwnerBootstrapService({ callerOperatorBindings, 
           else {
             control.revocation = await platform().stopSourceCredential({ callerId, operatorId, intentId: record.source_intent_ref, sessionId: record.session.session_id });
             if (control.revocation.state !== "succeeded") throw fail("revocation_pending", "Exact credential revocation must complete before source retirement.");
-            control.cleanup = await sourceExecutor.bootstrapSource.retireSourceResources({ ...bound, resources: record.resources });
+            control.cleanup = await sourceExecutor.bootstrapSource.retireSourceResources({ ...bound, resources: record.resources, publication: controls.publish.publication });
             if (control.cleanup.complete !== true) throw fail("cleanup_pending", "Owned source resources remain; preserve unique work and reconcile the same request.");
           }
         });

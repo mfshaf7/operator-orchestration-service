@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { HttpError } from "../errors.js";
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
+import { retireMergedSource } from "../delivery-art/source-retirement.js";
 import { createDeliveryArtWorkSessionSourceAdapter, createConfiguredAgentSourceIdentityAdapter } from "../delivery-art/work-session-cli-adapters.js";
 import { createPrivateFileTransactions } from "../persistence/private-file-transactions.js";
 import { bootstrapCredentialProjection } from "./credentials.js";
@@ -90,7 +91,7 @@ export function createRepositoryOwnerBootstrapSourceAdapter({ workspaceRoot, sta
     }
     const identity = identityFactory({ credentialPurpose: bootstrapCredentialProjection(session.subject),
       bootstrapBoundary: { session, plan: input.plan, readAuthority, assertCommittedSource } });
-    const source = createDeliveryArtWorkSessionSourceAdapter({ workspaceRoot, agentSourceIdentity: identity,
+    const source = createDeliveryArtWorkSessionSourceAdapter({ workspaceRoot, agentSourceIdentity: identity, retirementRoot: stateRoot,
       execFileSyncImpl: execute, worktreeRelativePath: bootstrapWorktreeRelativePath,
       sourceLocation: owner => owner === session.owner_repo ? location : null,
       sourceGitReader: ({ action, branch }) => privateGit({ authority: readAuthority({ ownerRepo: session.owner_repo,
@@ -303,7 +304,8 @@ export function createRepositoryOwnerBootstrapSourceAdapter({ workspaceRoot, sta
         const owned = await b.source.ensureOwnedWorktree(b.session);
         if (owned.path !== target || git(target, "rev-parse", "HEAD").trim() !== b.session.landing_unit.base_commit ||
             git(target, "status", "--porcelain", "--untracked-files=all").trim()) fail("resource_source_changed", "An interrupted worktree has unique or dirty source; preserve and reconcile it.");
-        owned.resources = owned.resources.map(resource => ({ ...resource, ownership_provenance: "session-created", retention_class: "retire-on-terminal-close" }));
+        owned.resources = owned.resources.map(resource => resource.resource_type === "git-remote-branch" ? resource :
+          { ...resource, ownership_provenance: "session-created", retention_class: "retire-on-terminal-close" });
         files.write(slot, { ...record, phase: "ready", owned });
         return owned;
       });
@@ -368,7 +370,8 @@ export function createRepositoryOwnerBootstrapSourceAdapter({ workspaceRoot, sta
       if (!resources && record?.phase === "creating" && record.original_resources_absent === true) {
         const observed = await b.source.inspectResourceOwnership(b.session);
         if (observed.path !== null && observed.path !== path.join(workspaceRoot, b.worktreeRelativePath)) fail("resource_binding_invalid", "Preserve a worktree outside the exact originally absent destination.");
-        resources = observed.resources.map(resource => ({ ...resource, ownership_provenance: "session-created", retention_class: "retire-on-terminal-close" }));
+        resources = observed.resources.map(resource => resource.resource_type === "git-remote-branch" ? resource :
+          { ...resource, ownership_provenance: "session-created", retention_class: "retire-on-terminal-close" });
       }
       const proof = await b.source.inspectPristineSession(b.session);
       if (!proof.pristine) fail("source_not_pristine", "Uncertain, committed, dirty or remote source cannot be discarded as an unapplied draft.");
@@ -376,7 +379,7 @@ export function createRepositoryOwnerBootstrapSourceAdapter({ workspaceRoot, sta
         complete: true, source_resources_created: false, canonical_checkout_retained: true };
       if (!Array.isArray(resources) || resources.length !== 3 || new Set(resources.map(resource => resource.resource_type)).size !== 3 ||
           resources.some(resource => !["git-worktree", "git-local-branch", "git-remote-branch"].includes(resource.resource_type) ||
-            resource.ownership_provenance !== "session-created" || resource.locator?.repo !== b.session.owner_repo ||
+            (resource.resource_type !== "git-remote-branch" && resource.ownership_provenance !== "session-created") || resource.locator?.repo !== b.session.owner_repo ||
             resource.locator?.ownership_marker !== b.session.session_id ||
             (resource.resource_type === "git-worktree" ? resource.locator.workspace_relative_path !== b.worktreeRelativePath
               : resource.locator.branch !== b.session.landing_unit.branch))) fail("resource_binding_invalid", "Cancellation requires the exact proven source resource set.");
@@ -410,10 +413,8 @@ export function createRepositoryOwnerBootstrapSourceAdapter({ workspaceRoot, sta
       }
       git(b.root, "merge", "--ff-only", "origin/main");
       b.assertCommittedSource({ repoRoot: b.root, headCommit: merged.merge_commit });
-      await b.source.prepareResourceRetirementExecution(b.session);
-      const planned = await b.source.planResourceRetirement({ manifest: { resources: input.resources }, pullRequest: merged, session: b.session });
-      for (const resource of planned) if (resource.outcome === "eligible") await b.source.retireResource({ resource, pullRequest: merged, session: b.session });
-      const resources = await b.source.planResourceRetirement({ manifest: { resources: input.resources }, pullRequest: merged, session: b.session });
+      const resources = await retireMergedSource({ source: b.source, session: b.session, pullRequest: merged,
+        resources: input.resources, publication: input.publication });
       const body = { schema_version: 1, scope: "trusted-owner-controls-only", owner_repo: b.session.owner_repo,
         session_id: b.session.session_id, provider_repository: structuredClone(input.plan.provider_repository),
         canonical_commit: merged.merge_commit, plan_digest: input.plan.plan_digest,

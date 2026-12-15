@@ -1,6 +1,6 @@
 import { canonicalDigest } from "./canonical-json.js";
 import { normalizeWorkItemId } from "./work-session.js";
-import { readClosedWorkReview } from "./review-packet-completion.js";
+import { readClosedWorkReviews } from "./review-packet-completion.js";
 import { deliveryEditorBase } from "../source-authoring/operator-drafts.js";
 import { MAX_PATCH_FILE_BYTES } from "../source-authoring/source-text-patch.js";
 
@@ -434,17 +434,19 @@ export function createDeliveryArtWorkSessionService({
   }
 
   async function withClosedReview(result) {
-    if (result.state !== "closed" || !result.cleanup_receipt) return result;
-    const receipt = result.cleanup_receipt;
-    const { review, unavailable } = await readClosedWorkReview({
-      receipt,
-      deliveryId: result.delivery_id ?? receipt.delivery_id,
+    if (result.state !== "closed" || !(result.cleanup_receipt || result.cleanup_history)) return result;
+    const deliveryId = result.delivery_id ?? result.cleanup_receipt?.delivery_id;
+    const receipts = result.cleanup_history
+      ? result.cleanup_history.map(entry => store.readCleanupReceiptBySessionId(entry.session_id))
+      : [result.cleanup_receipt];
+    const { review, unavailable } = await readClosedWorkReviews({
+      receipts, deliveryId,
       workItemId: result.work_item_id,
       resolveArtifact,
     }).catch(() => ({ review: null, unavailable: true }));
     return {
       ...result,
-      delivery_id: result.delivery_id ?? receipt.delivery_id,
+      delivery_id: deliveryId,
       ...(review ? { closed_review: review } : {}),
       ...(unavailable ? { closed_review_unavailable: true } : {}),
     };
@@ -493,7 +495,8 @@ export function createDeliveryArtWorkSessionService({
     const baseCommit = session && source?.kind === "saved-draft"
       ? deliveryEditorBase(session, store.readArtifact(session, "source-realization.json"))
       : session?.landing_unit.base_commit;
-    if (!session || session.state === "closed" || !session.covered_work_item_ids.includes(workItemId) ||
+    if (!session || ["closed", "cleanup-required", "cleanup-running", "cleanup-blocked"].includes(session.state) ||
+        !session.covered_work_item_ids.includes(workItemId) ||
         session.session_id !== source?.session_id || baseCommit !== source.base_commit) {
       throw new DeliveryArtWorkSessionServiceError("project_source_session_changed",
         "The saved project does not match the current authorized source session.", { statusCode: 409 });
@@ -910,6 +913,10 @@ export function createDeliveryArtWorkSessionService({
             : session;
           assertIdentityBinding({ callerId, command, operatorId, session: identitySession });
           assertRevision({ action, command, recoveryReceipt, session: switched ? replacement.previous : session });
+          if (session && action !== "close" && ["cleanup-blocked", "cleanup-running", "cleanup-required"].includes(session.state)) {
+            throw new DeliveryArtWorkSessionServiceError("delivery_art_work_session_cleanup_required",
+              "Finish closing this work session before starting another source operation.", { statusCode: 409 });
+          }
           if (resumeReplacement && !switched && session?.session_id !== resumeReplacement) {
             throw new DeliveryArtWorkSessionServiceError("delivery_art_work_session_revision_stale", "The original rebuild no longer matches the current work session.", { statusCode: 409 });
           }

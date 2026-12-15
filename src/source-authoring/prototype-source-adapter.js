@@ -11,6 +11,7 @@ import { prototypeSourcePathAllowed } from "./prototype-context.js";
 import { textDigest } from "./context-contract.js";
 import { prototypeAuthoringError } from "./prototype-contracts.js";
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
+import { retireMergedSource } from "../delivery-art/source-retirement.js";
 import { captureSavedProjectSource } from "../project-runtime/saved-source.js";
 import { readAcknowledgedProjectDraft } from "./operator-drafts.js";
 import { assertPrototypeOwnerChangeSet, prototypeOwnerChangeSet, prototypeOwnerPreparationPath } from "./prototype-owner-preparation.js";
@@ -23,14 +24,14 @@ const PROTOTYPE = /^prototype:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // This executor adapter reads only the exact committed Studio snapshot already
 // selected there. It neither trusts browser file coordinates nor mints tokens.
 export function createPrototypeSourceAdapter({ workspaceRoot, python = "python3", execute = execFileSync,
-  agentSourceIdentity = null, projectSnapshotRoot = null, projectAuthoringStore = null }) {
+  agentSourceIdentity = null, projectSnapshotRoot = null, projectAuthoringStore = null, retirementRoot = null }) {
   if (!workspaceRoot || !path.isAbsolute(workspaceRoot)) throw new TypeError("An absolute admitted workspace root is required.");
   const owner = path.join(workspaceRoot, "workspace-prototype-studio");
   const env = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", PYTHONDONTWRITEBYTECODE: "1" };
   const git = (root, ...args) => String(execute("git", ["-c", "core.hooksPath=/dev/null", "-C", root, ...args], {
     env, encoding: "utf8", timeout: 30_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
   })).trim();
-  const source = createDeliveryArtWorkSessionSourceAdapter({ workspaceRoot, agentSourceIdentity,
+  const source = createDeliveryArtWorkSessionSourceAdapter({ workspaceRoot, agentSourceIdentity, retirementRoot,
     execFileSyncImpl: execute, worktreeRelativePath: prototypeWorktreeRelativePath });
   const session = input => assertPrototypeSourceSession(input?.session, input?.prototype_id);
   function prepareOwner(input) {
@@ -182,10 +183,8 @@ export function createPrototypeSourceAdapter({ workspaceRoot, python = "python3"
               : resource.locator.branch !== selected.landing_unit.branch) || (resource.resource_type === "git-remote-branch" && resource.locator.remote !== "origin"))) {
         throw prototypeAuthoringError("resource_binding_invalid", "Only retained resources of this exact Prototype source session can retire.", 400);
       }
-      await source.prepareResourceRetirementExecution(selected);
-      const planned = await source.planResourceRetirement({ manifest: { resources: input.resources }, pullRequest: observed, session: selected });
-      for (const resource of planned) if (resource.outcome === "eligible") await source.retireResource({ resource, pullRequest: observed, session: selected });
-      const results = await source.planResourceRetirement({ manifest: { resources: input.resources }, pullRequest: observed, session: selected });
+      const results = await retireMergedSource({ source, session: selected, pullRequest: observed,
+        resources: input.resources, publication: input.publication });
       return { schema_version: 1, session_id: selected.session_id, pull_request: observed, resources: results,
         complete: results.every(resource => resource.outcome === "removed") };
     },

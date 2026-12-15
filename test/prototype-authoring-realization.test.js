@@ -190,6 +190,12 @@ test("Prototype source delivery validates, publishes, exact-reviews, merges and 
   await f.service.merge({ ...f.args, input: { command: control("merge:exact", expected) } }); assert.equal(f.merged, true);
   assert.equal(f.cleaned, false); assert.equal(f.revoked, false);
   const close = control("close:exact", expected);
+  const platform = f.dependencies.platformOperations;
+  const stop = platform.stopSourceCredential;
+  platform.stopSourceCredential = async () => ({ state: "pending" });
+  await assert.rejects(f.service.close({ ...f.args, input: { command: close } }), /Wait for source access/);
+  assert.equal(f.cleaned, false);
+  platform.stopSourceCredential = stop;
   const completed = await f.service.close({ ...f.args, input: { command: close } });
   assert.equal(completed.state, "succeeded"); assert.equal(completed.next_action.code, "prototype-source-complete"); assert.equal(f.revoked, true); assert.equal(f.cleaned, true);
   const cold = createPrototypeSourceRealizationService(f.dependencies);

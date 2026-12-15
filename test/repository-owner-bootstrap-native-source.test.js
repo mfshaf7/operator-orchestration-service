@@ -246,7 +246,8 @@ test("native bootstrap exact-head human review, squash merge and owned cleanup r
   const committed = await h.adapter.applySourceRealization({ ...h.input, change_set: bootstrapSourceChangeSet(h.plan, h.session) });
   const published = await h.adapter.publishAgentSource(h.input);
   const expected_pull_request = { url: published.pull_request.url, head_commit: committed.head_commit };
-  const bound = { ...h.input, expected_pull_request, resources: owned.resources };
+  assert.equal(published.remote_branch_created, true);
+  const bound = { ...h.input, expected_pull_request, resources: owned.resources, publication: published };
   h.setHumanReviewer("wrong-fixture-human");
   await assert.rejects(h.adapter.approvePullRequest(bound), /admitted human reviewer identity/);
   h.setHumanReviewer(contract.identity.human_reviewer_id);
@@ -283,7 +284,7 @@ test("lost native worktree acknowledgement recovers original durable ownership w
   const recovered = await h.adapter.ensureOwnedWorktree(h.input);
   assert.equal(h.calls.clones, 1);
   assert.equal(recovered.resources.length, 3);
-  assert.ok(recovered.resources.every(resource => resource.ownership_provenance === "session-created"));
+  assert.deepEqual(recovered.resources.map(resource => resource.ownership_provenance), ["session-created", "session-created", "ambiguous"]);
   assert.deepEqual(await h.adapter.ensureOwnedWorktree(h.input), recovered);
 });
 
@@ -335,7 +336,7 @@ test("internal private bootstrap uses managed source, recovers its worktree, and
   const source = await h.adapter.applySourceRealization({ ...h.input, change_set: bootstrapSourceChangeSet(h.plan, h.session) });
   assert.match(source.author, /^Agent Gary </);
   const published = await h.adapter.publishAgentSource(h.input);
-  const bound = { ...h.input, resources: owned.resources, expected_pull_request: { url: published.pull_request.url, head_commit: source.head_commit } };
+  const bound = { ...h.input, resources: owned.resources, publication: published, expected_pull_request: { url: published.pull_request.url, head_commit: source.head_commit } };
   await h.adapter.approvePullRequest(bound);
   const merged = await h.adapter.mergePullRequest(bound);
   const closed = await h.adapter.retireSourceResources(bound);

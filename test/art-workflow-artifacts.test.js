@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp } from "../test-fixtures/temporary-directory.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 

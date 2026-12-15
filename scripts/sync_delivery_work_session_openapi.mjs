@@ -859,6 +859,20 @@ const components = {
       },
       work_contract: { $ref: "#/components/schemas/DeliveryArtWorkContract" },
       cleanup_receipt: { type: "object", additionalProperties: true },
+      cleanup_history: {
+        description: "Closed sessions for the same work item, in display order. No active session or action target.",
+        type: "array", minItems: 2,
+        items: {
+          type: "object", additionalProperties: false,
+          required: ["session_id", "landing_unit_id", "finalized_at", "outcome"],
+          properties: {
+            session_id: { type: "string", minLength: 1 },
+            landing_unit_id: { type: "string", minLength: 1 },
+            finalized_at: { type: "string", format: "date-time" },
+            outcome: { enum: ["complete", "complete-with-retained-resources"] },
+          },
+        },
+      },
       closed_review: {
         type: "object", additionalProperties: false,
         required: ["covered_work_item_ids", "pull_request_urls", "verification_recorded"],

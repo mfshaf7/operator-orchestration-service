@@ -1,9 +1,11 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -16,6 +18,7 @@ import lockfile from "proper-lockfile";
 
 import { instanceSourceWorktreePrefix, sourceWorktreeRelativePath } from "../instance-records/source-location.js";
 import { canonicalDigest } from "./canonical-json.js";
+import { beginRemoval, previousRemoval } from "./resource-retirement-attempt.js";
 import { deliveryArtWorktreeRelativePath } from "./work-session.js";
 import { syncPrivateDirectory, writePrivateJson } from "../persistence/private-file-transactions.js";
 
@@ -599,8 +602,10 @@ export function createDeliveryArtWorkSessionStore({
     }
     const sourceBinding = readJson(artifactPath(session, SOURCE_INTENT_BINDING));
     if (sourceBinding) persistPrivate(privateSourcePath(session, SOURCE_INTENT_BINDING), sourceBinding);
+    // Active reads discover the session directory even without its index
+    // entry. A failed index update must leave the session available to retry.
+    persistPrivate(indexPath, index);
     rmSync(sessionDirectory(session.session_id), { force: true, recursive: true });
-    atomicWrite(indexPath, index);
   }
 
   function nextReplacementId(previous, baseId) {
@@ -1049,16 +1054,32 @@ export function createDeliveryArtWorkSessionStore({
     return receipt;
   }
 
+  function readCleanupReceiptsByAlias(alias, deliveryId = null) {
+    const ids = indexedSessionIds(readCleanupIndex(), alias);
+    const ref = /^work-item-[1-9][0-9]*$/.test(alias)
+      ? `openproject://work_packages/${alias.slice("work-item-".length)}` : null;
+    const receipts = ids.map(id => readCleanupReceiptBySessionId(id));
+    if (new Set(ids).size !== ids.length || receipts.some(receipt => !receipt ||
+        (deliveryId && receipt.delivery_id !== deliveryId) ||
+        (ref && (!Array.isArray(receipt.protected_evidence_refs) || !receipt.protected_evidence_refs.includes(ref))))) {
+      throw Object.assign(new DeliveryArtWorkSessionStoreError(
+        "delivery_art_work_session_cleanup_index_corrupt",
+        "The saved cleanup records do not match this work item. Check the retained receipts before retrying.",
+      ), { statusCode: 503 });
+    }
+    return receipts.sort((a, b) => Date.parse(a.finalized_at) - Date.parse(b.finalized_at) ||
+      a.session_id.localeCompare(b.session_id));
+  }
+
   function readCleanupReceiptByAlias(alias) {
-    const sessionIds = readCleanupIndex().aliases[alias] ?? [];
-    const receipts = sessionIds
-      .map((sessionId) => readCleanupReceiptBySessionId(sessionId))
-      .filter(Boolean);
+    const receipts = readCleanupReceiptsByAlias(alias);
     if (receipts.length > 1) {
-      throw new DeliveryArtWorkSessionStoreError(
+      const conflict = new DeliveryArtWorkSessionStoreError(
         "delivery_art_work_session_cleanup_alias_ambiguous",
         `Alias ${alias} resolves to more than one cleanup receipt.`,
       );
+      conflict.statusCode = 409;
+      throw conflict;
     }
     return receipts[0] ?? null;
   }
@@ -1091,6 +1112,14 @@ export function createDeliveryArtWorkSessionStore({
     assertResourceManifestBinding(session, manifest);
     if (
       manifest.cleanup.state !== "complete" ||
+      receipt.closed_by !== session.operator.id ||
+      receipt.session_id !== session.session_id ||
+      receipt.delivery_id !== session.delivery_id ||
+      receipt.landing_unit_id !== session.landing_unit_id ||
+      receipt.resources.length !== manifest.resources.length ||
+      manifest.resources.some(resource => !receipt.resources.some(entry =>
+        ["resource_id", "resource_type", "ownership_provenance", "retention_class", "outcome"]
+          .every(field => resource[field] === entry[field]))) ||
       receipt.manifest.generation !== manifest.generation ||
       receipt.manifest.content_digest !== canonicalDigest(manifest)
     ) {
@@ -1108,7 +1137,7 @@ export function createDeliveryArtWorkSessionStore({
       );
     }
     if (!existing) {
-      atomicWrite(cleanupManifestPath(session.session_id), manifest);
+      persistPrivate(cleanupManifestPath(session.session_id), manifest);
     }
     return existing ?? manifest;
   }
@@ -1137,7 +1166,7 @@ export function createDeliveryArtWorkSessionStore({
       );
     }
     if (!existing) {
-      atomicWrite(cleanupReceiptPath(session.session_id), receipt);
+      persistPrivate(cleanupReceiptPath(session.session_id), receipt);
     }
     const index = readCleanupIndex();
     for (const alias of session.aliases) {
@@ -1145,7 +1174,7 @@ export function createDeliveryArtWorkSessionStore({
         ...new Set([...(index.aliases[alias] ?? []), session.session_id]),
       ].sort();
     }
-    atomicWrite(cleanupIndexPath, index);
+    persistPrivate(cleanupIndexPath, index);
     return existing ?? receipt;
   }
 
@@ -1179,6 +1208,7 @@ export function createDeliveryArtWorkSessionStore({
   }
 
   function inspectManagedResource(session, resource) {
+    if (["removed", "retained"].includes(resource.outcome)) return resource;
     if (
       resource.ownership_provenance !== "session-created" ||
       resource.retention_class !== "retire-on-terminal-close"
@@ -1198,10 +1228,14 @@ export function createDeliveryArtWorkSessionStore({
     } catch (error) {
       return { ...resource, outcome: "blocked", last_error: error.message };
     }
-    if (!existsSync(target)) {
-      return { ...resource, outcome: "removed", last_error: null };
+    const info = lstatSync(target, { throwIfNoEntry: false });
+    if (!info) return { ...resource, outcome: "removed", last_error: null };
+    const markerFile = path.join(managedStateRoot(session), ".ownership.json");
+    if (!info.isDirectory() || realpathSync(target) !== path.join(realpathSync(root), resource.locator.relative_path) ||
+        !lstatSync(markerFile, { throwIfNoEntry: false })?.isFile()) {
+      return { ...resource, outcome: "blocked", last_error: "managed-state directory or ownership marker is unsafe" };
     }
-    const marker = readJson(path.join(managedStateRoot(session), ".ownership.json"));
+    const marker = readJson(markerFile);
     if (marker?.session_id !== session.session_id) {
       return {
         ...resource,
@@ -1209,12 +1243,14 @@ export function createDeliveryArtWorkSessionStore({
         last_error: "managed-state ownership marker is missing or mismatched",
       };
     }
-    return { ...resource, outcome: "eligible", last_error: null };
+    const prior = previousRemoval(root, session, resource);
+    return prior ? { ...resource, outcome: "blocked", last_error: prior }
+      : { ...resource, outcome: "eligible", last_error: null };
   }
 
   function retireManagedResource(session, resource) {
     const inspected = inspectManagedResource(session, resource);
-    if (inspected.outcome === "removed") {
+    if (["removed", "retained"].includes(inspected.outcome)) {
       return;
     }
     if (inspected.outcome !== "eligible") {
@@ -1223,6 +1259,7 @@ export function createDeliveryArtWorkSessionStore({
         inspected.last_error ?? "Managed state is not eligible for retirement.",
       );
     }
+    beginRemoval(root, session, inspected);
     rmSync(managedStatePath(session, resource.locator.relative_path), {
       recursive: true,
     });
@@ -1302,6 +1339,7 @@ export function createDeliveryArtWorkSessionStore({
     readBySessionId,
     readCommandRecord,
     readCleanupReceiptByAlias,
+    readCleanupReceiptsByAlias,
     readCleanupReceiptBySessionId,
     readCleanupManifestBySessionId,
     readDecision,

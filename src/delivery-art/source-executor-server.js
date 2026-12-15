@@ -54,12 +54,13 @@ const server = createDeliveryArtSourceExecutorServer({
   adapters: {
     bootstrapSource: createRepositoryOwnerBootstrapSourceAdapter({ workspaceRoot, env: sourceEnv, stateRoot: path.join(resultStoreRoot, "owner-bootstrap") }),
     prototypeSource: createPrototypeSourceAdapter({
-      workspaceRoot, agentSourceIdentity, projectSnapshotRoot,
+      workspaceRoot, agentSourceIdentity, projectSnapshotRoot, retirementRoot: resultStoreRoot,
       projectAuthoringStore: projectDraftRoot
         ? createPrototypeAuthoringStore({ root: path.join(projectDraftRoot, "prototype-authoring") }) : null,
     }),
     lifecycleSource: createDeliveryArtLifecycleSourceAdapter({ providerId: executorId }),
     workSource: createDeliveryArtWorkSessionSourceAdapter({
+      retirementRoot: resultStoreRoot,
       agentSourceIdentity,
       sourceLocation,
       sourceGitReader: createConfiguredSourceGitReader({ workspaceRoot, sourceLocation, env: sourceEnv }),

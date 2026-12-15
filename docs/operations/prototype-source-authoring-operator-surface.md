@@ -173,11 +173,12 @@ generation objective or execution identity. Invalid state/retry requests are
 rejected before credential effects. It is not automatic reapproval or a reason to create another ART
 story. Pending issuance/revocation remains linked to its original operation.
 
-Source publication/review/merge/close uncertainty stays on its retained control
-identity. Retry that exact control and inspect its canonical owner readback;
-the detail projection exposes the original bounded `source_delivery[action].command`
-so a cold browser can recover its revision, time and exact PR/head binding.
-never replace an uncertain PR or cleanup operation with a newly named effect.
+Retry an uncertain source operation with the original control. The detail
+view retains `source_delivery[action].command` with its revision, timestamp,
+pull request and commit. Review the current owner result. A remote branch
+needs proof that this session created it. If an earlier removal attempt
+exists and the name is present again, closure stops to preserve that resource.
+Keep the private attempt record and verify ownership before continuing.
 No source session completes until revocation and owned cleanup are confirmed.
 Disposition of an actual blocker remains with its owner: remove it, use an
 approved workaround, accept a justified risk, or defer with follow-up. Do not
