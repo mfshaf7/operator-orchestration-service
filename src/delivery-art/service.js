@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  archivedReviewPlanUri,
+  isArchivedDevelopmentPlan,
   artifactContentDigest,
   architectureDecisionFingerprint,
   architectureScopeFingerprint,
@@ -512,6 +514,7 @@ function authoringFailure(error) {
 }
 
 export function createDeliveryArtArtifactService({
+  runtimeProfile = null,
   architectureCutoverGuard = null,
   audit = null,
   callerOperatorBindings = {},
@@ -868,7 +871,18 @@ export function createDeliveryArtArtifactService({
     return { artifact, receipt };
   }
 
-  async function resolveDependencies(artifact) {
+  function readClosedSource(reference, response, plans, dependency = false) {
+    try {
+      return assertResolvedSource(reference, response, { historicalArchitectureDependency: dependency });
+    } catch (error) {
+      if (error.code !== "delivery_art_dependency_invalid" ||
+          !isArchivedDevelopmentPlan(response?.artifact, response?.custody_receipt)) throw error;
+      plans.add(response.artifact);
+      return { artifact: response.artifact, receipt: response.custody_receipt };
+    }
+  }
+
+  async function resolveDependencies(artifact, archiveDiagnostics = null) {
     const byUri = new Map();
     const walkedSources = new Set();
     const walkedReceipts = new Set();
@@ -922,13 +936,12 @@ export function createDeliveryArtArtifactService({
         return byUri.get(expected.uri);
       }
       const response = await registryClient.read({ contentDigest: expected.digest });
-      const { artifact: resolved, receipt } = assertResolvedSource(
-        expected,
-        response,
-        { historicalArchitectureDependency: true },
-      );
+      const { artifact: resolved, receipt } = archiveDiagnostics
+        ? readClosedSource(expected, response, archiveDiagnostics, true)
+        : assertResolvedSource(expected, response, { historicalArchitectureDependency: true });
       addDependency(resolved);
       addDependency(receipt);
+      if (archiveDiagnostics?.has(resolved)) return resolved;
       if (walkedSources.has(expected.uri)) {
         return resolved;
       }
@@ -1895,17 +1908,36 @@ export function createDeliveryArtArtifactService({
     };
   }
 
-  async function readResolvedArtifact({ reference }) {
+  async function readResolvedArtifact({ reference }, archiveDiagnostics = null) {
     const expected = assertReference(reference);
     const response = await registryClient.read({ contentDigest: expected.digest });
-    const resolved = assertResolvedSource(expected, response);
-    const dependencies = [resolved.receipt, ...await resolveDependencies(resolved.artifact)];
+    const resolved = archiveDiagnostics
+      ? readClosedSource(expected, response, archiveDiagnostics)
+      : assertResolvedSource(expected, response);
+    if (archiveDiagnostics?.has(resolved.artifact)) return { archivedPlan: expected.uri };
+    const dependencies = [resolved.receipt, ...await resolveDependencies(resolved.artifact, archiveDiagnostics)];
+    if (archiveDiagnostics?.size) {
+      const packet = resolved.artifact;
+      const planUri = archivedReviewPlanUri(packet, dependencies, archiveDiagnostics);
+      if (planUri) return { archivedReview: {
+        planUri, deliveryId: packet.delivery_id, operatorId: packet.operator.id,
+        workItemIds: packet.covered_work_item_ids, persistedAt: packet.custody.persisted_at,
+      } };
+      throw new DeliveryArtServiceError("delivery_art_dependency_invalid", "Closed review dependencies do not match.");
+    }
     try {
       assertValidDeliveryArtArtifact(resolved.artifact, dependencies);
     } catch (error) {
       throw validationFailure(error, "delivery_art_dependency_invalid");
     }
     return { dependencies, resolved };
+  }
+
+  // Internal display only. Ordinary reads and all writes still require the full contract.
+  async function resolveClosedReviewArtifact({ reference }) {
+    if (runtimeProfile !== "dev-integration") return resolveArtifact({ reference });
+    const result = await readResolvedArtifact({ reference }, new Set());
+    return result.resolved ? { artifact: result.resolved.artifact } : result;
   }
 
   async function resolveArtifact({ reference }) {
@@ -2030,7 +2062,8 @@ export function createDeliveryArtArtifactService({
     projectReviewEvidence,
     findFinalizedReviewPacket,
     resolveArtifact,
-    resolveDependencies,
+    resolveClosedReviewArtifact,
+    resolveDependencies: artifact => resolveDependencies(artifact),
     validateArtifact,
   };
 }

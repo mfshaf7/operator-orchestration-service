@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { predatesHandoffCutover } from "./contracts.js";
 
 import {
   buildCompletionSections,
@@ -107,7 +108,18 @@ export async function readClosedWorkReview({ receipt, deliveryId, workItemId, re
     .find(candidate => candidate?.artifact_type === "art_review_packet" && candidate.status === "finalized" &&
       candidate.delivery_id === deliveryId && candidate.custody?.state === "durable" &&
       candidate.operator?.id === receipt.closed_by && candidate.covered_work_item_ids.includes(workItemId));
-  if (!packet) return { review: null, unavailable: resolved.some(result => result.status === "rejected") };
+  if (!packet) {
+    const records = resolved.map(result => result.status === "fulfilled" ? result.value : null);
+    const review = records.find(record => record?.archivedReview)?.archivedReview;
+    if (review && records.length === 2 && records.some(record => record?.archivedPlan === review.planUri) &&
+        review.deliveryId === deliveryId && review.operatorId === receipt.closed_by &&
+        review.workItemIds.includes(workItemId) && predatesHandoffCutover(receipt.finalized_at) &&
+        Date.parse(review.persistedAt) <= Date.parse(receipt.finalized_at) &&
+        ["complete", "complete-with-retained-resources"].includes(receipt.outcome)) {
+      return { review: null, unavailable: false, archivedCount: 1 };
+    }
+    return { review: null, unavailable: records.some(record => !record?.artifact) };
+  }
   return {
     review: {
       covered_work_item_ids: packet.covered_work_item_ids.filter(id =>
@@ -154,20 +166,24 @@ export async function readClosedWorkReviews({ receipts, packets = new Map(), ...
   if (receipts.length === 0) return { review: null, unavailable: false };
   if (receipts.length === 1) return readClosedWorkReview({ ...options, receipt: receipts[0], packets });
   const reviews = [];
+  let archivedCount = 0;
   // One session at a time, sharing the bounded packet reads across related items.
   for (const receipt of receipts) {
     const result = await readClosedWorkReview({ ...options, receipt, packets }).catch(() => null);
     if (result?.review) reviews.push(result.review);
+    archivedCount += result?.archivedCount ?? 0;
   }
-  const unavailable = reviews.length !== receipts.length;
+  const unavailable = reviews.length + archivedCount !== receipts.length;
+  const partial = unavailable || archivedCount > 0;
   const distinct = key => [...new Set(reviews.flatMap(review => review[key]))];
   return {
     unavailable,
+    ...(archivedCount ? { archivedCount } : {}),
     review: reviews.length ? {
       covered_work_item_ids: distinct("covered_work_item_ids"),
       pull_request_urls: distinct("pull_request_urls"),
-      verification_recorded: !unavailable && reviews.every(review => review.verification_recorded),
-      passed_checks: unavailable ? [] : distinct("passed_checks"),
+      verification_recorded: !partial && reviews.every(review => review.verification_recorded),
+      passed_checks: partial ? [] : distinct("passed_checks"),
     } : null,
   };
 }
@@ -183,9 +199,11 @@ export async function readCompletedChildReviewLinks({ context, deliveryId, store
   const links = new Map();
   const covered = new Set();
   const unavailable = new Set();
+  const archived = new Set();
   function add(child, urls) {
     if (!urls.length) return;
     covered.add(child.id);
+    archived.delete(child.id);
     unavailable.delete(child.id);
     for (const url of urls) {
       const items = links.get(url) ?? [];
@@ -210,27 +228,31 @@ export async function readCompletedChildReviewLinks({ context, deliveryId, store
           continue;
         }
         add(child, result.value.review?.pull_request_urls ?? []);
-        if (result.value.unavailable && !covered.has(child.id)) unavailable.add(child.id);
+        if (!covered.has(child.id)) {
+          if (result.value.unavailable) unavailable.add(child.id);
+          else if (result.value.archivedCount) archived.add(child.id);
+        }
       }
     }
   } else for (const { item } of children) unavailable.add(item.id);
-  if (covered.size < children.length && listReferences && resolveArtifact) {
+  if (covered.size + archived.size < children.length && listReferences && resolveArtifact) {
     const result = await scanFinalizedDeliveryReviews({ deliveryId, listReferences, resolveArtifact, visit(packet) {
       for (const { item } of children) {
         if (!covered.has(item.id) && packet.covered_work_item_ids.includes(`work-item-${item.id}`)) {
           add(item, reviewedPullRequestUrls(packet));
         }
       }
-      return covered.size === children.length;
+      return covered.size + archived.size === children.length;
     } }).catch(() => ({ unavailable: true }));
     if (result.unavailable) for (const { item } of children) {
-      if (!covered.has(item.id)) unavailable.add(item.id);
+      if (!covered.has(item.id) && !archived.has(item.id)) unavailable.add(item.id);
     }
   }
   return {
     completed_child_count: children.length,
     matched_child_count: covered.size,
     unavailable_child_count: unavailable.size,
+    ...(archived.size ? { archived_child_count: archived.size } : {}),
     links: Array.from(links, ([url, work_items]) => ({ url, work_items })),
   };
 }

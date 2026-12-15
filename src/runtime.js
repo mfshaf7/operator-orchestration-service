@@ -193,6 +193,7 @@ export function createRuntime({
     })
     : null;
   const deliveryArtArtifactService = createDeliveryArtArtifactService({
+    runtimeProfile: env.OOS_RUNTIME_PROFILE,
     readArchitectureSessionImpact: createArchitectureSessionImpactReader({
       store: deliveryArtWorkSessionStore,
       readPlanningFacts: input => openProjectClient.readDeliveryPlanningFacts(input),
@@ -235,7 +236,7 @@ export function createRuntime({
     audit,
     openProjectClient,
     executionPIReader: catalogBackendClient.readExecutionPI,
-    resolveDeliveryArtArtifact: deliveryArtArtifactService.resolveArtifact,
+    resolveDeliveryArtArtifact: deliveryArtArtifactService.resolveClosedReviewArtifact,
     workSessionStore: deliveryArtWorkSessionStore,
     wgcfArtReadinessClient,
     wgcfArtReadinessMode: config.wgcf.artReadinessMode,
