@@ -10,6 +10,7 @@ import {
   deliveryArtContentProjection,
   workStartScopeFingerprint,
 } from "../src/delivery-art/contracts.js";
+import { readClosedWorkReviews, readCompletedChildReviewLinks } from "../src/delivery-art/review-packet-completion.js";
 import { canonicalStringify } from "../src/delivery-art/canonical-json.js";
 import {
   createDeliveryArtArtifactService,
@@ -464,6 +465,7 @@ function deliveryArtScopeProjection(deliveryRecordId, workItemRecordIds, overrid
 }
 
 function createHarness({
+  runtimeProfile,
   architectureCutoverGuard = async () => ({ allowed: true, bound_sessions: [] }),
   audit = null,
   callerOperatorBindings = {},
@@ -587,6 +589,7 @@ function createHarness({
       }
     : null;
   const service = createDeliveryArtArtifactService({
+    runtimeProfile,
     architectureCutoverGuard,
     audit,
     callerOperatorBindings,
@@ -2089,4 +2092,84 @@ test("Technical Plan reuses references from the accepted plan for the same initi
   assert.deepEqual(await service.technicalPlanFacts({ input, callerId: CALLER_ID }),
     { delivery_id: artifact.delivery_id, kind: "recorded-authorization", refs: [authority] });
   await assert.rejects(service.technicalPlanFacts({ input: { ...input, delivery_id: "delivery-1" }, callerId: CALLER_ID }), { statusCode: 502 });
+});
+
+test("only a verified original v3 plan can explain archived development detail", async () => {
+  function planEnvelope(change = () => {}) {
+    const plan = architectureV3Candidate();
+    const [{ producer, consumer, artifact, acceptance }] = plan.architecture.evidence_receipt_handoffs;
+    plan.architecture.evidence_receipt_handoffs = [{ producer, consumer, artifact, acceptance }];
+    change(plan);
+    plan.scope_fingerprint = architectureScopeFingerprint(plan);
+    return durableEnvelope(plan, artifactContentDigest(plan), "read");
+  }
+  async function resolve(envelope, runtimeProfile = "dev-integration") {
+    const { service, registry } = createHarness({ runtimeProfile });
+    const reference = sourceArtifactReference(envelope.artifact);
+    registry.records.set(reference.digest, envelope);
+    await assert.rejects(service.resolveArtifact({ reference }), { code: "delivery_art_dependency_invalid" });
+    return service.resolveClosedReviewArtifact({ reference });
+  }
+  const original = planEnvelope();
+  assert.deepEqual(await resolve(original), { archivedPlan: original.artifact.custody.uri });
+  await assert.rejects(resolve(original, "prod"));
+  for (const change of [
+    plan => { plan.architecture.evidence_receipt_handoffs[0].handoff_id = "handoff:partial"; },
+    plan => { delete plan.architecture.evidence_receipt_handoffs[0].acceptance; },
+    plan => { plan.schema_version = 6; },
+    plan => { plan.architecture.work_item_execution_plan[0].start_after_work_item_ids = ["work-item-801"]; },
+  ]) await assert.rejects(resolve(planEnvelope(change)));
+  for (const change of [
+    response => { response.artifact.custody.persisted_at = "2026-09-30T09:10:07Z"; },
+    response => { response.artifact.architecture.evidence_receipt_handoffs[0].consumer = "different"; },
+    response => { response.custody_receipt.subject.artifact_id = "architecture-packet:delivery-999"; },
+    response => { delete response.custody_receipt; },
+  ]) {
+    const envelope = planEnvelope();
+    change(envelope);
+    await assert.rejects(resolve(envelope));
+  }
+});
+
+test("archived sessions require a matching review and never certify partial evidence", async () => {
+  const deliveryId = "delivery-698", workItemId = "work-item-801";
+  const ref = "openproject://work_packages/801";
+  const [planUri, reviewUri, currentUri, offlineUri] = [..."abcd"].map(letter =>
+    "wgcf://artifacts/delivery-art/sha256/" + letter.repeat(64));
+  const archivedReview = { planUri, deliveryId, workItemIds: [workItemId],
+    operatorId: "operator:test", persistedAt: "2026-09-11T10:00:00Z" };
+  const receipt = { delivery_id: deliveryId, closed_by: archivedReview.operatorId, outcome: "complete",
+    finalized_at: "2026-09-11T10:01:00Z", protected_evidence_refs: [ref, planUri, reviewUri] };
+  const resolveArtifact = async ({ reference }) => {
+    if (reference.uri === planUri) return { archivedPlan: planUri };
+    if (reference.uri === reviewUri) return { archivedReview };
+    if (reference.uri === currentUri) return { artifact: {
+      artifact_type: "art_review_packet", status: "finalized", delivery_id: deliveryId,
+      custody: { state: "durable" }, operator: { id: receipt.closed_by }, covered_work_item_ids: [workItemId],
+      readiness: { level: "operating-ready" }, evidence: { tests: [{ name: "checks", result: "pass" }] },
+    } };
+    throw new Error("access denied");
+  };
+  const read = (...receipts) => readClosedWorkReviews({ receipts, deliveryId, workItemId, resolveArtifact });
+  assert.deepEqual(await read(receipt), { review: null, unavailable: false, archivedCount: 1 });
+  for (const patch of [
+    { closed_by: "someone-else" }, { outcome: "failed" }, { finalized_at: "2026-10-01T00:00:00Z" },
+    { protected_evidence_refs: [ref, planUri] }, { protected_evidence_refs: [ref, reviewUri, offlineUri] },
+  ]) assert.deepEqual(await read({ ...receipt, ...patch }), { review: null, unavailable: true });
+  const current = { ...receipt, protected_evidence_refs: [ref, currentUri] };
+  const unavailable = { ...receipt, protected_evidence_refs: [ref, offlineUri] };
+  const partial = await read(receipt, current);
+  assert.equal(partial.unavailable, false);
+  assert.equal(partial.archivedCount, 1);
+  assert.equal(partial.review.verification_recorded, false);
+  assert.deepEqual(partial.review.passed_checks, []);
+  assert.equal((await read(receipt, current, unavailable)).unavailable, true);
+  const links = await readCompletedChildReviewLinks({ deliveryId, resolveArtifact,
+    context: { target_item: { id: 800 }, previously_completed_related_items: [
+      { relation: "completed_child", item: { id: 801, parent_id: 800, status: "done", record_ref: ref } },
+    ] }, store: { readCleanupReceiptsByAlias: () => [receipt] },
+    listReferences: () => assert.fail("no retry for known archives"),
+  });
+  assert.deepEqual(links, { completed_child_count: 1, archived_child_count: 1, matched_child_count: 0,
+    unavailable_child_count: 0, links: [] });
 });

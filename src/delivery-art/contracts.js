@@ -631,7 +631,7 @@ function architectureConformanceErrors(artifact) {
   return errors;
 }
 
-function architectureSemanticErrors(artifact) {
+function architectureSemanticErrors(artifact, { originalHandoffs = false } = {}) {
   const errors = [];
   const deliveryNumber = entityNumber(artifact.delivery_id, "delivery");
   if (!identifierScopedTo(artifact.artifact_id, "architecture-packet", artifact.delivery_id)) {
@@ -983,7 +983,7 @@ function architectureSemanticErrors(artifact) {
       errors.push("architecture source landing graph must be acyclic");
     }
 
-    if ([3, 4, 5, 6].includes(artifact.schema_version)) {
+    if (!originalHandoffs && [3, 4, 5, 6].includes(artifact.schema_version)) {
       const handoffs = objectValues(
         artifact.architecture?.evidence_receipt_handoffs,
       );
@@ -1910,7 +1910,60 @@ function receiptSubjectDigest(artifact, digestKind) {
   return null;
 }
 
+// Governance #210 added topology fields without changing the v3 number.
+// This diagnostic is only for the pre-release, closed-session detail read.
+const handoffCutover = Date.parse("2026-09-30T09:10:07Z");
+const topologyFields = new Set([
+  "handoff_id", "producer_landing_unit_id", "consumer_landing_unit_id",
+  "producer_work_item_id", "consumer_work_item_id", "integration_point",
+]);
+
+export function predatesHandoffCutover(timestamp) {
+  return typeof timestamp === "string" && Date.parse(timestamp) < handoffCutover;
+}
+
+export function isArchivedDevelopmentPlan(plan, receipt) {
+  if (plan?.artifact_type !== "delivery_art_architecture_packet" || plan.schema_version !== 3 ||
+      plan.decision?.status !== "architecture-ready" || plan.custody?.state !== "durable" ||
+      plan.custody.backend !== "wgcf-artifact-registry" ||
+      ![plan.created_at, plan.decision.decided_at, plan.custody.persisted_at,
+        receipt?.custody?.persisted_at].every(predatesHandoffCutover)) return false;
+  const rows = plan.architecture?.evidence_receipt_handoffs;
+  if (!Array.isArray(rows) || !rows.length || !rows.every(row => row &&
+      Object.keys(row).sort().join(",") === "acceptance,artifact,consumer,producer")) return false;
+  const check = VALIDATORS.get(plan.artifact_type);
+  if (check(plan)) return false;
+  const failures = check.errors.filter(error => error.keyword !== "if");
+  if (failures.length !== rows.length * topologyFields.size || !failures.every(error =>
+    error.keyword === "required" && /^\/architecture\/evidence_receipt_handoffs\/\d+$/.test(error.instancePath) &&
+    topologyFields.has(error.params.missingProperty))) return false;
+  const errors = canonicalJsonErrors(plan);
+  if (errors.length || commonSemanticErrors(plan).length || architectureSemanticErrors(plan, { originalHandoffs: true }).length ||
+      receipt.artifact_type !== "delivery_art_custody_receipt" || !validateDeliveryArtArtifact(receipt).valid ||
+      receipt.custody.uri !== plan.custody.receipt_ref.uri ||
+      receipt.integrity.content_digest !== plan.custody.receipt_ref.digest) return false;
+  validateCustodyReceiptBinding(errors, plan, receipt, "archived plan");
+  return errors.length === 0;
+}
+
 export function validateDeliveryArtReferences(artifact, dependencies = []) {
+  return referenceErrors(artifact, dependencies);
+}
+
+// Never return an artifact, readiness result or accepted validation from this
+// path. Check all other references, including the review's own work start.
+export function archivedReviewPlanUri(review, dependencies, plans) {
+  if (review.artifact_type !== "art_review_packet" || review.status !== "finalized" ||
+      review.custody?.state !== "durable" || review.readiness?.level !== "operating-ready" ||
+      ![review.created_at, review.custody.persisted_at].every(predatesHandoffCutover) || plans.size !== 1) return null;
+  const [plan] = plans;
+  const start = dependencies.find(candidate => candidate.custody?.uri === review.work_start.artifact_ref);
+  if (start?.architecture?.readiness !== "architecture-ready" || start.architecture.packet_ref !== plan.custody.uri ||
+      referenceErrors(review, dependencies, plan).length) return null;
+  return plan.custody.uri;
+}
+
+function referenceErrors(artifact, dependencies, archivedPlan = null) {
   const errors = [];
   const seen = new Set();
   const artifacts = [artifact, ...dependencies].filter((candidate) => {
@@ -1928,6 +1981,7 @@ export function validateDeliveryArtReferences(artifact, dependencies = []) {
   }
 
   for (const candidate of artifacts) {
+    if (candidate === archivedPlan) continue;
     const validation =
       candidate !== artifact &&
       candidate.artifact_type === "delivery_art_architecture_packet"

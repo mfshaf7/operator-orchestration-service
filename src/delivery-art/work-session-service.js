@@ -439,7 +439,7 @@ export function createDeliveryArtWorkSessionService({
     const receipts = result.cleanup_history
       ? result.cleanup_history.map(entry => store.readCleanupReceiptBySessionId(entry.session_id))
       : [result.cleanup_receipt];
-    const { review, unavailable } = await readClosedWorkReviews({
+    const { review, unavailable, archivedCount } = await readClosedWorkReviews({
       receipts, deliveryId,
       workItemId: result.work_item_id,
       resolveArtifact,
@@ -448,6 +448,7 @@ export function createDeliveryArtWorkSessionService({
       ...result,
       delivery_id: deliveryId,
       ...(review ? { closed_review: review } : {}),
+      ...(archivedCount ? { closed_review_archived_count: archivedCount } : {}),
       ...(unavailable ? { closed_review_unavailable: true } : {}),
     };
   }

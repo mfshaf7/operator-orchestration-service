@@ -52811,6 +52811,7 @@
             "properties": {
               "completed_child_count": { "type": "integer", "minimum": 0 },
               "matched_child_count": { "type": "integer", "minimum": 0 },
+              "archived_child_count": { "type": "integer", "minimum": 1 },
               "unavailable_child_count": { "type": "integer", "minimum": 0 },
               "links": {
                 "type": "array",
@@ -61716,6 +61717,11 @@
                 }
               }
             }
+          },
+          "closed_review_archived_count": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Closed sessions with unsupported pre-release review detail. Excludes unavailable reads and verified results."
           },
           "closed_review_unavailable": {
             "const": true

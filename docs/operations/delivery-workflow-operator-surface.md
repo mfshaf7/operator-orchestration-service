@@ -2265,3 +2265,21 @@ revisions, approval and canonical effects for their existing owners. Its native
 activity contracts identify the role without exposing prompts or drafts in
 metadata. Local drafting, human approval and durable custody remain separate
 transitions.
+
+### Reading archived reviews
+
+In Work Session, **Archived** means a completed development session has
+a saved review whose original format no longer supports detailed display.
+Its session and cleanup history remain readable. Do not retry or reopen
+the work for this reason. An unavailable review still warrants a check of
+the service, permissions and original evidence.
+
+Only the dev-integration history reader reports this distinction. It
+matches the closed session to the finalized review, its work start and
+the original four-field v3 plan under the
+[Delivery compatibility boundary](https://github.com/mfshaf7/workspace-governance/blob/main/docs/delivery-art-operator-path.md#compatibility-boundary).
+The response counts archived sessions separately from failed reads.
+Mixed results show verified links without claiming verification across
+all sessions. The completed child summary counts children with archived
+detail separately when no approved link or read failure takes precedence.
+These fields confer no readiness or permission to close work.

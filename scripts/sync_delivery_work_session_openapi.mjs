@@ -883,6 +883,11 @@ const components = {
           passed_checks: { type: "array", items: { type: "string", minLength: 1 } },
         },
       },
+      closed_review_archived_count: {
+        type: "integer",
+        minimum: 1,
+        description: "Closed sessions with unsupported pre-release review detail. Excludes unavailable reads and verified results.",
+      },
       closed_review_unavailable: { const: true },
       cleanup: { type: "object", additionalProperties: true },
       architecture_supersession: { type: "object", additionalProperties: true },
