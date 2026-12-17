@@ -122,6 +122,8 @@ test("cold browser can recover exact persisted acknowledgement after source comm
   const register = await restarted.getRegister({ callerId: input.callerId });
   assert.equal(register.records[0].projection.repository_resolution_history_pending, true);
   assert.equal(register.records[0].history.events.length, 0);
+  const countRequest = {callerId:input.callerId, view:"summary",query:"confirm repo"};
+  assert.equal((await restarted.getRegister(countRequest)).counts["waiting-on-repository"], 1);
   const persisted = projection.repository_resolution;
   const rebuilt = { schema_version: 1, resolution_id: persisted.resolution_id, proposal_id: persisted.proposal_id,
     operator: input.resolution.operator, source: { ...input.resolution.source, record_version: persisted.source_version },
@@ -131,6 +133,8 @@ test("cold browser can recover exact persisted acknowledgement after source comm
   assert.equal(result.replayed, true);
   assert.equal(result.projection.repository_resolution_history_pending, false);
   assert.equal((await restarted.getRegister({ callerId: input.callerId })).records[0].projection.repository_resolution_history_pending, false);
+  assert.equal((await restarted.getRegister(countRequest)).counts["waiting-on-repository"], 0);
+  assert.equal((await restarted.getRegister({callerId:input.callerId,view:"summary"})).counts["ready-to-route"], 1);
   assert.equal(result.event.occurred_at, persisted.recorded_at);
   assert.equal(h.calls.filter(([name]) => name === "applyProposalWorkflowMutation").length, 1);
 });

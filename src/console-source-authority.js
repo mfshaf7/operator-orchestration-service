@@ -4,7 +4,7 @@ export const CONSOLE_SOURCE_PROJECTION_MEDIA_TYPE =
   "application/vnd.mfshaf7.console-source-projection+json";
 
 const AUTHORITY = "operator-orchestration-service";
-const DEFAULT_FRESHNESS_TTL_MS = 300_000;
+export const DEFAULT_FRESHNESS_TTL_MS = 300_000;
 const FRESHNESS_STATES = new Set([
   "current",
   "stale",

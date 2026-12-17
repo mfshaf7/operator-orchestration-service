@@ -77,3 +77,10 @@ target admission, mutate Proposal or Prototype authority, apply Delivery
 ingress, aggregate generic Console activity, or replace route-specific owner
 receipts. Those capabilities call or feed this journal through their own
 bounded contracts.
+
+## Refresh the transition list
+
+Keep `X-Transition-Version` with the caller and exact list selection.
+A matching first-page probe may return 204. A 409 during a read requires a
+fresh list. A truncated Console summary can cover fewer records than the
+journal. Read the transition and its evidence before acting.

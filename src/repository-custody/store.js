@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
+import { writePrivateJson } from "../persistence/private-file-transactions.js";
 import path from "node:path";
 
 export class RepositoryCustodyStoreError extends Error {
@@ -74,22 +75,67 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
   mkdirSync(records, { recursive: true, mode: 0o700 });
   mkdirSync(locks, { recursive: true, mode: 0o700 });
   mkdirSync(attachmentNotes, { recursive: true, mode: 0o700 });
-  // Derived read metadata only; request files remain canonical. Atomic file
-  // replacement invalidates entries, including changes by another process.
+  // A single disposable local snapshot avoids decoding every request on
+  // restart. Membership and each file version are always checked separately.
+  const snapshot = path.join(root, "register-index-v1.json");
+  const maxIndexBytes = 8 * 1024 * 1024;
   const catalog = new Map();
+  let loaded = false;
+  function restoreIndex() {
+    if (loaded) return;
+    loaded = true;
+    try {
+      if (!existsSync(snapshot) || statSync(snapshot).size > maxIndexBytes) return;
+      const { entries, checksum } = JSON.parse(readFileSync(snapshot, "utf8"));
+      if (!Array.isArray(entries) || storageKey(JSON.stringify(entries)) !== checksum) return;
+      for (const item of entries) {
+        if (typeof item?.requestId !== "string" || storageKey(item.requestId) !== item.key ||
+            typeof item.version !== "string" || catalog.has(item.key)) {
+          catalog.clear();
+          return;
+        }
+        catalog.set(item.key, item);
+      }
+    } catch { catalog.clear(); }
+  }
+
+  function saveIndex(entries) {
+    try {
+      const data = { entries, checksum: storageKey(JSON.stringify(entries)) };
+      if (Buffer.byteLength(JSON.stringify(data, null, 2)) + 1 <= maxIndexBytes) {
+        writePrivateJson(snapshot, data);
+      }
+    } catch { /* Optional acceleration. Canonical reads also work on read-only storage. */ }
+  }
+  let window;
+  function directoryVersion() {
+    const info = statSync(records, { bigint: true });
+    return [info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(":");
+  }
+  function fileVersion(file) {
+    const info = statSync(file, { bigint: true });
+    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+  }
 
   function indexedRecords() {
+    restoreIndex();
+    let changed = false;
     const names = readdirSync(records).filter(name => /^[a-f0-9]{64}\.json$/.test(name));
     const present = new Set(names.map(name => name.slice(0, -5)));
-    for (const key of catalog.keys()) if (!present.has(key)) catalog.delete(key);
+    for (const key of catalog.keys()) {
+      if (!present.has(key)) {
+        catalog.delete(key);
+        changed = true;
+      }
+    }
     for (const name of names) {
-      const key = name.slice(0, -5), info = statSync(path.join(records, name));
-      const version = `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+      const key = name.slice(0, -5);
+      const version = fileVersion(path.join(records, name));
       if (catalog.get(key)?.version === version) continue;
       let value;
-      try { value = read(JSON.parse(readFileSync(path.join(records, name), "utf8"))?.request?.request_id); }
+      try { value = JSON.parse(readFileSync(path.join(records, name), "utf8")); }
       catch { throw new RepositoryCustodyStoreError("repository_custody_state_corrupt", "Repository custody index could not read a canonical request."); }
-      if (!value || storageKey(value.request.request_id) !== key ||
+      if (!value?.request?.request_id || storageKey(value.request.request_id) !== key ||
           !["succeeded", "failed", "denied", "applying"].includes(value.status)) {
         throw new RepositoryCustodyStoreError("repository_custody_state_corrupt", "Repository custody index identity is invalid.");
       }
@@ -98,11 +144,15 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
       if (value.status === "succeeded" && !/^[1-9][0-9]*$/.test(providerId)) {
         throw new RepositoryCustodyStoreError("repository_custody_state_corrupt", "A successful repository record has no provider identity.");
       }
+      changed = true;
       catalog.set(key, { key, version, requestId: value.request.request_id, providerId,
+        orderId: value.receipt_ref?.digest ?? value.request.request_id,
         correlation: value.request.correlation?.correlation_id, status: value.status,
         time: value.receipt?.completed_at ?? value.request.requested_at });
     }
-    return [...catalog.values()];
+    const entries = [...catalog.values()];
+    if (changed) saveIndex(entries);
+    return entries;
   }
 
   function recordPath(requestId) {
@@ -254,26 +304,54 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
         );
       }
       if (view === "register" || providerRepositoryId !== null || proposalId !== null) {
-        let entries = indexedRecords().filter(item =>
-          (providerRepositoryId === null || item.providerId === providerRepositoryId) &&
-          (proposalId === null || item.correlation === `repo-request://proposal/${proposalId}`));
-        if (view === "register") {
-          const latest = new Map();
-          for (const item of entries.filter(item => item.status === "succeeded")) {
-            const previous = latest.get(item.providerId);
-            if (!previous || item.time > previous.time || item.time === previous.time && item.requestId > previous.requestId) latest.set(item.providerId, item);
+        const history = view === "requests" && providerRepositoryId !== null && proposalId === null;
+        const scope = { view, providerRepositoryId, proposalId, ...(history ? { order: "time-v1" } : {}) };
+        const selection = JSON.stringify(scope);
+        const revision = directoryVersion();
+        // Every traversal validates the catalog once. Continuations reuse only
+        // its ordering, and always recheck and reread the selected originals.
+        if (!cursor || window?.selection !== selection || window.revision !== revision) {
+          let entries = indexedRecords().filter(item =>
+            (providerRepositoryId === null || item.providerId === providerRepositoryId) &&
+            (proposalId === null || item.correlation === `repo-request://proposal/${proposalId}`));
+          if (view === "register") {
+            const latest = new Map();
+            for (const item of entries.filter(item => item.status === "succeeded")) {
+              const previous = latest.get(item.providerId);
+              if (!previous || item.time > previous.time || item.time === previous.time && item.requestId > previous.requestId) latest.set(item.providerId, item);
+            }
+            entries = [...latest.values()];
           }
-          entries = [...latest.values()];
+          entries = entries.map(item => ({ ...item, cursor: storageKey(JSON.stringify({ ...scope, revision,
+            identity: view === "register" ? item.providerId : item.key })) }));
+          if (history) {
+            // Match the timeline even when the directory contains equal completion times.
+            const instant = item => Date.parse(item.time);
+            if (entries.some(item => !Number.isFinite(instant(item)))) {
+              throw new RepositoryCustodyStoreError("repository_custody_state_corrupt", "Repository history has an invalid timestamp.");
+            }
+            entries.sort((a, b) => instant(a) - instant(b) || a.orderId.localeCompare(b.orderId) || a.key.localeCompare(b.key));
+          } else entries.sort((a, b) => a.cursor.localeCompare(b.cursor));
+          window = { selection, revision, entries, positions: new Map(entries.map((entry, i) => [entry.cursor, i])) };
         }
-        const scope = { view, providerRepositoryId, proposalId };
-        entries = entries.map(item => ({ ...item, cursor: storageKey(JSON.stringify({ ...scope,
-          identity: view === "register" ? item.providerId : item.key })) })).sort((a, b) => a.cursor.localeCompare(b.cursor));
-        if (cursor !== null && !entries.some(item => item.cursor === cursor)) {
-          throw new RepositoryCustodyStoreError("repository_custody_page_invalid", "This repository cursor does not belong to the selected read.");
+        const start = cursor === null ? 0 : window.positions.get(cursor) + 1;
+        if (!Number.isSafeInteger(start)) {
+          throw new RepositoryCustodyStoreError("repository_custody_page_invalid", "Repository selection changed. Refresh the register.");
         }
-        const remaining = entries.filter(item => cursor === null || item.cursor > cursor);
-        return { records: remaining.slice(0, limit).map(item => read(item.requestId)),
-          next_cursor: remaining.length > limit ? remaining[limit - 1].cursor : null };
+        const page = window.entries.slice(start, start + limit);
+        const rows = page.map(item => {
+          const row = read(item.requestId);
+          if (!row || fileVersion(recordPath(item.requestId)) !== item.version) {
+            window = undefined;
+            throw new RepositoryCustodyStoreError("repository_custody_state_corrupt", "Repository record changed during the read.");
+          }
+          return row;
+        });
+        if (revision !== directoryVersion()) {
+          window = undefined;
+          throw new RepositoryCustodyStoreError("repository_custody_page_invalid", "Repository selection changed. Refresh the register.");
+        }
+        return { records: rows, next_cursor: start + page.length < window.entries.length ? page.at(-1).cursor : null };
       }
       const keys = readdirSync(records)
         .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))

@@ -84,7 +84,7 @@ export function createAgentConsoleStore({ root }) {
     async activityVersion() {
       try {
         const info = await stat(statePath, { bigint: true });
-        return `${info.ino}:${info.size}:${info.mtimeNs}`;
+        return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
       } catch (error) { if (error.code === "ENOENT") return "absent"; throw error; }
     },
     async inspect(projector) {

@@ -99,3 +99,7 @@ credential-binding identity before fresh WGCF evaluation. It reads only by the
 acknowledged ID; missing or changed provider identity never permits another
 create. Applying checkpoints legitimately have no terminal receipt and remain
 readable and resumable after process interruption.
+
+### Repository history order
+
+A requests read scoped to one provider repository without a proposal filter returns events oldest first by receipt completion time, falling back to request time. The receipt digest or request ID breaks ties, followed by the storage key. The cursor binds this order and the selection to the directory revision. A stale cursor requires starting again at the first page. Register and proposal reads retain their existing ordering.

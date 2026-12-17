@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -158,6 +158,16 @@ export function createLifecycleTransitionStore({ root }) {
 
   return {
     transact,
+    async revision() {
+      // Atomic replacement changes the inode. Also invalidate in-place damage.
+      try {
+        const info = await stat(path.join(root, "journal.json"), { bigint: true });
+        return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+      } catch (error) {
+        if (error.code === "ENOENT") return "empty";
+        throw error;
+      }
+    },
     async get(transitionId) {
       await initialize();
       return structuredClone((await load()).records[key(transitionId)] ?? null);

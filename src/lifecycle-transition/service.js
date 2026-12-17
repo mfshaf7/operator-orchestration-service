@@ -12,7 +12,8 @@ import {
   lifecycleTransitionTerminalStates,
   parseBoundedLimit,
 } from "./contracts.js";
-import { createConsoleSourceProjection } from "../console-source-authority.js";
+import { revisionReader } from "../revision-reader.js";
+import { createConsoleSourceProjection, DEFAULT_FRESHNESS_TTL_MS } from "../console-source-authority.js";
 
 const NEXT_ACTION = {
   prepared: "start-validation",
@@ -257,6 +258,13 @@ export function createLifecycleTransitionService({
     return projection;
   }
 
+  const orderedTransitions = revisionReader(store, async () => {
+    const records = await store.list();
+    records.sort((left, right) => right.updated_at.localeCompare(left.updated_at) ||
+      left.transition_id.localeCompare(right.transition_id));
+    return records.map(record => sourceProjection(record, clock()));
+  }, () => lifecycleTransitionError("source_changed", "Transition journal changed during this read.", 409));
+
   async function list({ callerId, correlationId, cursor, filters = {}, limit }) {
     const pageSize = parseBoundedLimit(limit);
     const offset = parseListCursor(cursor);
@@ -266,20 +274,24 @@ export function createLifecycleTransitionService({
     if (filters.state && !lifecycleTransitionStates.has(filters.state)) {
       throw lifecycleTransitionError("filter_invalid", "Lifecycle Transition state filter is invalid.", 400);
     }
-    let records = await store.list();
-    records = records.filter((record) => {
-      const projection = projectRecord(record);
-      return (!filters.routeId || record.request.route_id === filters.routeId) &&
-        (!filters.sourceRecordId || record.request.source.record_id === filters.sourceRecordId) &&
-        (!filters.state || projection.state === filters.state);
-    }).sort((left, right) =>
-      right.updated_at.localeCompare(left.updated_at) ||
-      left.transition_id.localeCompare(right.transition_id));
+    const all = await orderedTransitions();
+    const records = filters.routeId || filters.sourceRecordId || filters.state
+      ? all.filter(({ projection }) =>
+        (!filters.routeId || projection.route_id === filters.routeId) &&
+        (!filters.sourceRecordId || projection.source.record_id === filters.sourceRecordId) &&
+        (!filters.state || projection.state === filters.state))
+      : all;
     const page = records.slice(offset, offset + pageSize);
     const nextOffset = offset + page.length;
     const result = {
       schema_version: 1,
-      transitions: page.map((record) => sourceProjection(record, clock())),
+      transitions: page.map(item => {
+        const now = clock();
+        const result = structuredClone(item);
+        result.freshness.observed_at = now.toISOString();
+        result.freshness.valid_until = new Date(now.getTime() + DEFAULT_FRESHNESS_TTL_MS).toISOString();
+        return result;
+      }),
       next_cursor: nextOffset < records.length
         ? `transition-list:${nextOffset}`
         : null,
@@ -324,7 +336,36 @@ export function createLifecycleTransitionService({
     return result;
   }
 
-  return { append, create, get, history, list };
+  // Activity must see earlier artifacts even when a transition's normal detail
+  // envelope only includes its last 100 entries. Never return raw journal objects.
+  async function activitySnapshot({ knownRevision, callerId, correlationId }) {
+    const revision = await store.revision?.();
+    if (revision && revision === knownRevision) return { unchanged: true };
+    const records = await store.list();
+    if (revision && await store.revision() !== revision) {
+      throw lifecycleTransitionError("source_changed", "Transitions changed during the activity read.");
+    }
+    const transitions = records.map(record => {
+      const envelope = sourceProjection(record, clock());
+      return { ...envelope, projection: { ...envelope.projection,
+        history: { entries: record.events.map(event => ({
+          ...historyEntry(event),
+          receipt: event.details?.receipt_ref ?? event.details?.decision?.receipt_ref ??
+            event.details?.admission?.receipt_ref ?? event.details?.application?.receipt_ref ?? null,
+        })), truncated: false },
+      } };
+    });
+    audit?.emit({ caller: { id: callerId }, correlation_id: correlationId,
+      event_type: "lifecycle_transition.activity.read", result_count: transitions.length });
+    return { revision, transitions, next_cursor: null };
+  }
+
+  async function listVersion(callerId) {
+    const revision = await store.revision?.();
+    return revision ? lifecycleTransitionDigest(["transition-register-v1", callerId, revision]) : null;
+  }
+
+  return { append, create, get, history, list, activitySnapshot, listVersion };
 }
 
 function buildStoredEvent({ event, sequence }) {

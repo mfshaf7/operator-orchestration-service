@@ -261,3 +261,101 @@ test("runtime image carries the Workflow Activity contract bundle", () => {
     /COPY --chown=node:node contracts\/workflow-activity \.\/contracts\/workflow-activity/,
   );
 });
+
+test("activity traverses all transition pages, binds positions and applies time before paging", async () => {
+  const rows = Array.from({length: 101}, (_, i) => ({
+    revision: {event_sequence: 1, source_revision: "revision:"+i},
+    projection: {transition_id:"example:"+i, route_id:"prototype-to-delivery", correlation_id:"example",
+      history: {truncated:false, entries:[{artifact_id:"event:"+i, artifact_kind:"gate-blocked",
+        sequence:1, authority:{owner_ref:"wgcf"}, evidence_refs:[],
+        recorded_at:new Date(Date.parse(NOW)-i*1000).toISOString()}]}},
+  }));
+  const adapter = createLifecycleTransitionActivitySource({ async list({cursor,limit}) {
+    const index = Number(cursor ?? 0);
+    return {transitions:rows.slice(index,index+limit),next_cursor:index+limit<rows.length?String(index+limit):null};
+  }});
+  const service = createWorkflowActivityService({sources:[adapter]});
+  let cursor=null;
+  const all=[];
+  do {
+    const page=await service.list({limit:8,cursor,window:true});
+    assert.equal(validatePage(page),true,JSON.stringify(validatePage.errors));
+    assert.equal(page.projection_status,"current");
+    if (page.next_cursor) assert.equal(page.positions.at(-1),page.next_cursor);
+    cursor=page.next_cursor;
+    all.push(...page.events);
+    assert.ok(all.length<=101);
+  } while(cursor);
+  assert.equal(new Set(all.map(e=>e.event_id)).size,101);
+  const filters={start:all[100].occurred_at,end:all[98].occurred_at};
+  const slice=await service.list({filters,window:true});
+  assert.deepEqual(slice.events,all.slice(99));
+  await assert.rejects(service.list({cursor:slice.positions[0]}),/invalid for this query/);
+  await assert.rejects(service.list({filters:{start:NOW,end:NOW}}),/precede/);
+  await assert.rejects(service.list({filters:{start:"2026-02-30T00:00:00Z"}}),/UTC/);
+});
+
+test("activity retains a long transition's earliest entry and invalidates cached summaries on revision change", async () => {
+  let reads=0,revision=1;
+  const adapter=createLifecycleTransitionActivitySource({async activitySnapshot({knownRevision}){
+    if(knownRevision===revision)return {unchanged:true};
+    reads++;
+    return {revision,next_cursor:null,transitions:[{
+      revision:{event_sequence:105,source_revision:"rev:"+revision},
+      projection:{transition_id:"test",route_id:"prototype-to-delivery",correlation_id:"example",
+        history:{truncated:false,entries:Array.from({length:105},(_,i)=>({
+          artifact_id:"id:"+i,sequence:i+1,artifact_kind:"gate-blocked",authority:{owner_ref:"wgcf"},
+          recorded_at:new Date(Date.parse(NOW)+i*1000).toISOString(),evidence_refs:[],
+        }))}},
+    }]};
+  }});
+  const s=createWorkflowActivityService({sources:[adapter]});
+  const first=await s.list({limit:100});
+  const second=await s.list({cursor:first.next_cursor});
+  assert.equal(second.events.length,5);
+  assert.ok(second.events.at(-1).event_id.endsWith("id:0"));
+  assert.equal(reads,1);
+  revision++;
+  assert.equal((await s.list({limit:8})).events[0].source.revision,"rev:2");
+  assert.equal(reads,2);
+});
+
+test("recent summaries defer evidence and an exact read preserves it", async () => {
+  const service = createWorkflowActivityService({ sources: [source("alpha", [
+    event("alpha:1", NOW, { evidence_refs: ["receipt:1"] }), event("alpha:2", NOW),
+  ])] });
+  const head = await service.list({ summary: true });
+  assert.ok(head.events.every(row => !row.evidence_refs.length && !row.correlation_id));
+  const detail = await service.list({ filters: { eventId: "alpha:1" } });
+  assert.equal(validatePage(detail), true, JSON.stringify(validatePage.errors));
+  assert.deepEqual(detail.events.map(row => row.evidence_refs), [["receipt:1"]]);
+  assert.equal((await service.list({ filters: { eventId: "gone" } })).events.length, 0);
+  await assert.rejects(service.list({ filters: { eventId: "" } }));
+});
+
+test("candidate windows advance over nonmatches, preserve receipts and bind their exact selection", async () => {
+  const events = Array.from({length: 211}, (_,i) => event("alpha:" + String(i).padStart(3,"0"), NOW,
+    i === 201 ? {receipt_ref:"receipt://LateToken"} : i === 209 ? {evidence_refs:["artifact://latetoken"]} : {}));
+  const service = createWorkflowActivityService({sources:[source("alpha",events)]});
+  const options = {literal:"latetoken",window:true,limit:25};
+  const first = await service.list(options);
+  assert.ok(validatePage(first),JSON.stringify(validatePage.errors));
+  assert.deepEqual(first.events,[]);
+  assert.ok(first.next_cursor);
+  assert.deepEqual(first.positions,[]);
+  for (const literal of [null,"changed"]) {
+    await assert.rejects(service.list({...options,literal,cursor:first.next_cursor}),/invalid for this query/);
+  }
+  const second = await service.list({...options,cursor:first.next_cursor});
+  assert.deepEqual(second.events,[]);
+  const last = await service.list({...options,cursor:second.next_cursor});
+  assert.deepEqual(last.events.map(e=>e.event_id),["alpha:201","alpha:209"]);
+  assert.equal(last.next_cursor,null);
+  const tail = await service.list({...options,cursor:last.positions[0]});
+  assert.deepEqual(tail.events,[last.events[1]]);
+  for (const literal of ["","a","ab c","x".repeat(129),{}]) {
+    await assert.rejects(service.list({...options,literal}),/Invalid activity search/);
+  }
+  await assert.rejects(service.list({...options,summary:true}),/Invalid activity search/);
+  await assert.rejects(service.list({...options,window:false}),/Invalid activity search/);
+});

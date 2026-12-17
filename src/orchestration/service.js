@@ -135,11 +135,17 @@ export function createOrchestrationService({
       }
     },
 
-    async listRunPage({ limit, cursor, callerId }) {
+    async listRunPage({
+      limit, cursor, callerId, activityStart, activityEnd, activityBefore, activityDeadline,
+      selectActivityBatch, activity = false,
+    }) {
       assertOperatorCockpitCaller(callerId, config);
       if (!config.orchestration.runtimeEnabled) return { runs: [], next_cursor: null };
       assertRuntimeReadable(config);
-      return activeAdapter().listRunPage({ limit, cursor });
+      return activeAdapter().listRunPage({
+        limit, cursor,
+        ...(activity ? { activity, activityStart, activityEnd, activityBefore, activityDeadline, selectActivityBatch } : {}),
+      });
     },
 
     async listRuns({ limit, callerId }) {

@@ -19,130 +19,210 @@ const LIFECYCLE_LABELS = Object.freeze({
 export function createLifecycleTransitionActivitySource(service, {
   clock = () => new Date(),
 } = {}) {
+  let cached;
+  const pending = new Map();
   return {
     id: "lifecycle-transition",
     label: "Lifecycle transition",
     authority: "operator-orchestration-service",
     owner: "operator-orchestration-service",
-    async read({ callerId, correlationId, limit }) {
-      if (!service) {
-        return inactiveSource(clock, "lifecycle_transition_not_active");
+    async read({ callerId, correlationId, limit, select, selectionKey }) {
+      if (!select || !selectionKey) return load(callerId, correlationId, limit, select);
+      const key = JSON.stringify([callerId, selectionKey]);
+      if (!pending.has(key)) {
+        pending.set(key, load(callerId, correlationId, limit, select, key)
+          .finally(() => pending.delete(key)));
       }
-      const result = await service.list({
-        callerId,
-        correlationId,
-        cursor: null,
-        filters: {},
-        limit,
-      });
-      const events = result.transitions.flatMap((envelope) => {
-        const projection = envelope.projection;
-        const latestSequence = envelope.revision.event_sequence;
-        return projection.history.entries.map((entry) => ({
-          event_id: `lifecycle-transition:${projection.transition_id}:${entry.artifact_id}`,
-          action: {
-            id: entry.artifact_kind,
-            label: LIFECYCLE_LABELS[entry.artifact_kind] ?? entry.artifact_kind,
-          },
-          actor: { kind: "system", ref: entry.authority.owner_ref },
-          category: lifecycleCategory(entry.artifact_kind),
-          outcome: lifecycleOutcome(entry.artifact_kind),
-          occurred_at: entry.recorded_at,
-          correlation_id: projection.correlation_id,
-          causation_id: null,
-          evidence_refs: entry.evidence_refs,
-          receipt_ref: lifecycleReceiptRef(projection, entry.artifact_kind),
-          next_actions: entry.sequence === latestSequence && projection.next_action
-            ? [projection.next_action]
-            : [],
-          source_ref: `lifecycle-transition:oos://lifecycle-transitions/${projection.transition_id}`,
-          source_revision: envelope.revision.source_revision,
-          subject: {
-            kind: "lifecycle-transition",
-            label: projection.route_id,
-            ref: projection.transition_id,
-          },
-          summary: lifecycleSummary(entry.artifact_kind, projection.route_id),
-        }));
-      });
-      return {
-        state: "current",
-        observed_at: clock().toISOString(),
-        source_revision: sourceRevisionDigest(result.transitions.map((entry) => entry.revision)),
-        truncated: result.next_cursor !== null ||
-          result.transitions.some((entry) => entry.projection.history.truncated),
-        events,
-      };
+      return pending.get(key);
     },
   };
+
+  async function load(callerId, correlationId, limit, select, key) {
+    if (!service) return inactiveSource(clock, "lifecycle_transition_not_active");
+    // Retain a bounded prefix and one exact selection. A sparse or deep
+    // request that the prefix cannot answer still reads the full authority.
+    const prior = select && cached?.callerId === callerId ? cached : undefined;
+    const hit = prior && (key && key === prior.key ? prior.selected : select(prior.page.events, true));
+    const reusable = prior && (!prior.overflow || (key && key === prior.key) || hit.length >= select.capacity);
+    const result = service.activitySnapshot
+      ? await service.activitySnapshot({ callerId, correlationId, knownRevision: reusable ? prior.revision : undefined })
+      : await readTransitionPages(service, { callerId, correlationId, limit });
+    if (result.unchanged) {
+      return { ...prior.page, events: hit, observed_at: clock().toISOString() };
+    }
+    const events = result.transitions.flatMap((envelope) => {
+      const projection = envelope.projection;
+      const latestSequence = envelope.revision.event_sequence;
+      return projection.history.entries.map((entry) => ({
+        event_id: `lifecycle-transition:${projection.transition_id}:${entry.artifact_id}`,
+        action: {
+          id: entry.artifact_kind,
+          label: LIFECYCLE_LABELS[entry.artifact_kind] ?? entry.artifact_kind,
+        },
+        actor: { kind: "system", ref: entry.authority.owner_ref },
+        category: lifecycleCategory(entry.artifact_kind),
+        outcome: lifecycleOutcome(entry.artifact_kind),
+        occurred_at: entry.recorded_at,
+        correlation_id: projection.correlation_id,
+        causation_id: null,
+        evidence_refs: entry.evidence_refs,
+        receipt_ref: "receipt" in entry ? entry.receipt : lifecycleReceiptRef(projection, entry.artifact_kind),
+        next_actions: entry.sequence === latestSequence && projection.next_action
+          ? [projection.next_action]
+          : [],
+        source_ref: `lifecycle-transition:oos://lifecycle-transitions/${projection.transition_id}`,
+        source_revision: envelope.revision.source_revision,
+        subject: {
+          kind: "lifecycle-transition",
+          label: projection.route_id,
+          ref: projection.transition_id,
+        },
+        summary: lifecycleSummary(entry.artifact_kind, projection.route_id),
+      }));
+    });
+    const page = {
+      state: "current",
+      observed_at: clock().toISOString(),
+      source_revision: sourceRevisionDigest(result.transitions.map((entry) => entry.revision)),
+      truncated: result.next_cursor !== null ||
+        result.transitions.some((entry) => entry.projection.history.truncated),
+      events,
+    };
+    if (result.revision && select) {
+      select.index(events);
+      page.sorted = true;
+      const selected = select(events, true);
+      cached = { callerId, revision: result.revision, page: { ...page, events: events.slice(0, 25_000) },
+        overflow: events.length > 25_000, key, selected };
+      return { ...page, events: selected };
+    }
+    return select ? { ...page, events: select(events) } : page;
+  }
+}
+
+async function readTransitionPages(service, selection) {
+  const transitions = [];
+  const seen = new Set();
+  let cursor = null;
+  do {
+    if (seen.has(cursor)) throw new Error("Transition list did not advance");
+    seen.add(cursor);
+    const page = await service.list({ ...selection, cursor, filters: {} });
+    transitions.push(...page.transitions);
+    cursor = page.next_cursor;
+  } while (cursor && seen.size < 100);
+  return { transitions, next_cursor: cursor ?? null };
 }
 
 export function createOrchestrationActivitySource(service, {
   available = true,
   clock = () => new Date(),
 } = {}) {
+  const pending = new Map();
   return {
     id: "durable-orchestration",
     label: "Durable orchestration",
     authority: "operator-orchestration-service",
     owner: "operator-orchestration-service",
-    async read({ callerId, limit }) {
-      if (!available || !service) {
-        return inactiveSource(clock, "orchestration_runtime_not_active");
+    async read({ callerId, limit, select, start, end, before, selectionKey }) {
+      if (!selectionKey) return read(callerId, limit, select, start, end, before);
+      const key = JSON.stringify([callerId, selectionKey]);
+      if (!pending.has(key)) {
+        pending.set(key, read(callerId, limit, select, start, end, before).finally(() => pending.delete(key)));
       }
-      const runs = await service.listRuns({ callerId, limit });
-      const events = runs.flatMap((run) => run.events.map((entry, index) => {
-        const latest = index === run.events.length - 1;
-        const control = run.controls?.find((candidate) =>
-          candidate.recorded_at === entry.occurred_at &&
-          entry.summary.startsWith("Operator control "));
-        return {
-          event_id: `durable-orchestration:${entry.event_id}`,
-          action: {
-            id: orchestrationAction(entry, control),
-            label: entry.summary,
-          },
-          actor: control
-            ? { kind: "operator", ref: control.operator_id }
-            : { kind: "system", ref: entry.node_id ?? "operator-orchestration-service" },
-          category: orchestrationCategory(entry, run, latest),
-          outcome: orchestrationOutcome(entry.state),
-          occurred_at: entry.occurred_at,
-          correlation_id: run.correlation_ref ?? null,
-          causation_id: run.causation_ref ?? null,
-          evidence_refs: latest ? orchestrationEvidenceRefs(run) : [],
-          receipt_ref: latest ? run.aggregate_receipt?.receipt_id ?? null : null,
-          next_actions: latest
-            ? (run.control_availability ?? [])
-                .filter((candidate) => candidate.available)
-                .map((candidate) => ({
-                  action: candidate.action,
-                  owner_ref: candidate.authority,
-                  review_at: null,
-                }))
-            : [],
-          source_ref: `durable-orchestration:oos://orchestration/runs/${run.run_id}`,
-          source_revision: `${run.run_id}:${run.last_projected_at}`,
-          subject: {
-            kind: "orchestration-run",
-            label: `${run.definition_id} v${run.definition_version}`,
-            ref: run.run_id,
-          },
-          summary: entry.summary,
-        };
-      }));
-      return {
-        state: "current",
-        observed_at: clock().toISOString(),
-        source_revision: sourceRevisionDigest(runs.map((run) => ({
-          run_id: run.run_id,
-          last_projected_at: run.last_projected_at,
-        }))),
-        truncated: runs.length >= limit,
-        events,
-      };
+      return pending.get(key);
     },
   };
+
+  async function read(callerId, limit, select, start, end, before) {
+    if (!available || !service) {
+      return inactiveSource(clock, "orchestration_runtime_not_active");
+    }
+    // Visibility orders runs, not individual events. Merge a bounded set of
+    // candidates from each page, including late events from long-running runs.
+    const seen = new Set();
+    const revisions = [];
+    const deadline = Date.now() + 6000;
+    const maximumRuns = 10_000;
+    let cursor = null, events = [], truncated = false, inspected = 0;
+    const floor = () => select?.floor ? select.floor(events)
+      : select && events.length === select.capacity ? events.at(-1).occurred_at : start;
+    const merge = runs => {
+      const rows = runEvents(runs);
+      events = select ? select(rows, false, events) : events.concat(rows);
+      for (const run of runs) revisions.push([run.run_id, run.last_projected_at]);
+      return floor();
+    };
+    do {
+      if (seen.has(cursor)) throw new Error("Orchestration page did not advance");
+      seen.add(cursor);
+      // The last retained candidate is the lookahead, not the last displayed
+      // row. Older closed results cannot displace it. Still visit every
+      // visibility page, including long-running workflows on later pages.
+      const page = service.listRunPage
+        ? await service.listRunPage({
+            callerId, limit: Math.min(100, maximumRuns - inspected), cursor, activity: true,
+            activityStart: floor(), activityEnd: end, activityBefore: before,
+            activityDeadline: deadline, selectActivityBatch: merge,
+          })
+        : { runs: await service.listRuns({ callerId, limit }), next_cursor: null };
+      inspected += page.inspected ?? page.runs.length;
+      // Adapters without batched projection return the original full page.
+      if (page.runs.length) merge(page.runs);
+      cursor = page.next_cursor;
+      truncated = page.truncated === true || (!service.listRunPage && page.runs.length >= limit);
+    } while (cursor && !truncated && inspected < maximumRuns && Date.now() < deadline && seen.size < 400);
+    return {
+      state: "current",
+      observed_at: clock().toISOString(),
+      source_revision: sourceRevisionDigest(revisions),
+      truncated: truncated || Boolean(cursor),
+      events,
+    };
+  }
+}
+
+function runEvents(runs) {
+  return runs.flatMap((run) => run.events.map((entry, index) => {
+    const latest = index === run.events.length - 1;
+    const control = run.controls?.find((candidate) =>
+      candidate.recorded_at === entry.occurred_at &&
+      entry.summary.startsWith("Operator control "));
+    return {
+      event_id: `durable-orchestration:${entry.event_id}`,
+      action: {
+        id: orchestrationAction(entry, control),
+        label: entry.summary,
+      },
+      actor: control
+        ? { kind: "operator", ref: control.operator_id }
+        : { kind: "system", ref: entry.node_id ?? "operator-orchestration-service" },
+      category: orchestrationCategory(entry, run, latest),
+      outcome: orchestrationOutcome(entry.state),
+      occurred_at: entry.occurred_at,
+      correlation_id: run.correlation_ref ?? null,
+      causation_id: run.causation_ref ?? null,
+      evidence_refs: latest ? orchestrationEvidenceRefs(run) : [],
+      receipt_ref: latest ? run.aggregate_receipt?.receipt_id ?? null : null,
+      next_actions: latest
+        ? (run.control_availability ?? [])
+            .filter((candidate) => candidate.available)
+            .map((candidate) => ({
+              action: candidate.action,
+              owner_ref: candidate.authority,
+              review_at: null,
+            }))
+        : [],
+      source_ref: `durable-orchestration:oos://orchestration/runs/${run.run_id}`,
+      source_revision: `${run.run_id}:${run.last_projected_at}`,
+      subject: {
+        kind: "orchestration-run",
+        label: `${run.definition_id} v${run.definition_version}`,
+        ref: run.run_id,
+      },
+      summary: entry.summary,
+    };
+  }));
 }
 
 function lifecycleCategory(kind) {

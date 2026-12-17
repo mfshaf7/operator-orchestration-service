@@ -45,3 +45,40 @@ test('item activity retains real actor, change details and backend pagination',a
  }});
  const page=await client.listDeliveryItemActivities({recordId:42,offset:2,pageSize:25});assert.equal(page.total,26);assert.equal(page.offset,2);assert.equal(page.items[0].userName,'Original author');assert.deepEqual(page.items[0].details,['Status changed from new to done']);assert.equal(page.items[0].type,'Activity');
 });
+
+test("activity scans sort newest first and reject a foreign project before journal access",async()=>{
+ let foreign=false,forms=0;
+ const client=createOpenProjectClient({config,requestImpl:async(input)=>{
+   const url=new URL(input);
+   if(url.pathname==="/api/v3/projects/workspace-delivery-art")return Response.json({id:7});
+   if(url.pathname.endsWith("/form")){forms++;return Response.json({_embedded:{schema:{}}});}
+   assert.deepEqual(JSON.parse(url.searchParams.get("sortBy")),[["updatedAt","desc"],["id","desc"]]);
+   const item={...root,updatedAt:"2026-12-10T12:00:00Z"};
+   if(foreign)item._links={...root._links,project:{href:"/api/v3/projects/99"}};
+   return Response.json({count:1,total:1,offset:1,pageSize:25,_embedded:{elements:[item]}});
+ }});
+ const page=await client.listDeliveryRegisterPage({activityIndex:true});
+ assert.equal(page.targets[0].recordId,42);
+ assert.equal(page.targets[0].recordVersion,8);
+ assert.equal(page.targets[0].updatedAt,"2026-12-10T12:00:00Z");
+ foreign=true;
+ await assert.rejects(client.listDeliveryRegisterPage({activityIndex:true}),{statusCode:502});
+ assert.equal(forms,1);
+});
+
+test("missing activity data is distinguishable from an empty journal", async () => {
+  for (const payload of [{}, { _embedded: {} }, { _embedded: { elements: null }, offset: 1 }]) {
+    const client = createOpenProjectClient({ config, requestImpl: async () => Response.json(payload) });
+    await assert.rejects(
+      client.listDeliveryItemActivities({ recordId: 42, offset: 1, pageSize: 25 }),
+      { statusCode: 502, message: "Activity collection is missing." },
+    );
+  }
+  const client = createOpenProjectClient({
+    config,
+    requestImpl: async () => Response.json({ _embedded: { elements: [] } }),
+  });
+  const page = await client.listDeliveryItemActivities({ recordId: 42, offset: 1, pageSize: 25 });
+  assert.deepEqual(page.items, []);
+  assert.equal(page.total, 0);
+});

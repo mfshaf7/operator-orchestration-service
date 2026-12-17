@@ -1,3 +1,4 @@
+import { revisionReader } from "../revision-reader.js";
 import {
   assertBackends, readRoutingProjection, assertProviderHealth, assertCatalogue, assertConfiguration, assertControl, assertLogin,
   assertOwnerReceipt, assertRequest, digest, fail, identifier, TERMINAL,
@@ -29,6 +30,16 @@ export function createModelOperationsService({ store, platform, operatorBindings
   const pending = new Set();
   let pumping = false;
   const active = new Set();
+  const operationHistory = revisionReader(store, async () => {
+    const groups = new Map();
+    for (const record of await store.list()) {
+      const key = JSON.stringify([record.caller_id, record.operator_id]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(record);
+    }
+    for (const rows of groups.values()) rows.sort((a, b) => a.request.request_id.localeCompare(b.request.request_id));
+    return groups;
+  }, () => fail("source_changed", "Operation history changed during this read.", 409));
   const view = record => projection(record, { live: active.has(record.request.request_id) || pending.has(record.request.request_id) });
   // Coordinate this API process and its single dispatch worker around the
   // existing store's nonblocking inter-process lock. Never hold it over I/O
@@ -229,12 +240,15 @@ export function createModelOperationsService({ store, platform, operatorBindings
       if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !isHistorySearch(q) ||
         state !== null && !operationStates.includes(state)) throw fail("invalid_input", "Select a supported search, outcome and page size.", 400);
       const query = q.trim().toLowerCase();
-      const records = (await store.list()).filter(r => r.caller_id === callerId && r.operator_id === operatorId).sort((a, b) => a.request.request_id.localeCompare(b.request.request_id));
+      const records = (await operationHistory()).get(JSON.stringify([callerId, operatorId])) ?? [];
       const start = cursor === null ? 0 : records.findIndex(r => r.request.request_id === cursor) + 1;
       if (cursor !== null && start === 0) throw fail("invalid_input", "The list cursor is not in this caller's records.", 400);
-      const matches = records.slice(start).filter(({ request, state: outcome }) =>
-        (state === null || state === outcome) &&
-        matchesHistorySearch(query, request.request_id, request.input.model, request.input.backend_id));
+      const matches = [];
+      for (let i = start; i < records.length && matches.length <= limit; i++) {
+        const { request, state: outcome } = records[i];
+        if ((state === null || state === outcome) &&
+            matchesHistorySearch(query, request.request_id, request.input.model, request.input.backend_id)) matches.push(records[i]);
+      }
       const page = matches.slice(0, limit);
       return { requests: page.map(view), next_cursor: matches.length > limit ? page.at(-1).request.request_id : null };
     },

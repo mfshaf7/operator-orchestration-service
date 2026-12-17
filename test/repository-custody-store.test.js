@@ -4,6 +4,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  statSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -181,4 +183,65 @@ test("repository read metadata is reconstructed and invalidated after another wr
     const name=readdirSync(path.join(root,"records"))[0];writeFileSync(path.join(root,"records",name),"corrupt");
     assert.throws(()=>reader.list({view:"register"}),{code:"repository_custody_state_corrupt"});
   }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test("restarts reuse only verified metadata and recover without trusting a damaged snapshot", t => {
+  const root = mkdtempSync(path.join(tmpdir(), "oos-custody-restart-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const open = () => createRepositoryCustodyStore({root});
+  const store = open();
+  for (let i = 1; i <= 45; i++) {
+    const request = custodyRequest({request_id: "repository-custody-request:restore-" + i,
+      target: {provider:"github",provider_host:"github.com",owner:"example", name:"source-" + i,provider_repository_id:String(i)}});
+    store.put({request,status:"succeeded",private_content:"private body"});
+  }
+  const first = store.list({view:"register"});
+  const file = path.join(root,"register-index-v1.json");
+  assert.equal(statSync(file).mode & 0o777,0o600);
+  const prior = readFileSync(file,"utf8");
+  assert.ok(!prior.includes("private body"));
+  const version = statSync(file,{bigint:true}).ino;
+  assert.deepEqual(open().list({view:"register"}),first);
+  assert.equal(statSync(file,{bigint:true}).ino,version);
+  const damaged = JSON.parse(prior);
+  damaged.entries[0].status="failed";
+  for (const data of [JSON.stringify(damaged),"{"]) {
+    writeFileSync(file,data);
+    assert.deepEqual(open().list({view:"register"}),first);
+    assert.notEqual(readFileSync(file,"utf8"),data);
+  }
+  const id = store.list({view:"register",cursor:first.next_cursor}).records[0].request.request_id;
+  const original = path.join(root,"records",createHash("sha256").update(id).digest("hex")+".json");
+  writeFileSync(original,"corrupt");
+  assert.throws(()=>open().list({view:"register"}),{code:"repository_custody_state_corrupt"});
+  rmSync(original);
+  open().list({view:"register"});
+  assert.equal(JSON.parse(readFileSync(file,"utf8")).entries.length,44);
+  rmSync(file);
+  mkdirSync(file);
+  assert.equal(open().list({view:"register"}).records.length,25);
+});
+
+test("provider history pages advance in event order across ties and store restarts", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "oos-repository-history-"));
+  try {
+    const store = createRepositoryCustodyStore({root});
+    const selection = {providerRepositoryId: "17"};
+    const ids = [];
+    for (let n = 54; n >= 0; n--) {
+      const request = custodyRequest({request_id: "repository-custody-request:history-" + (99 - n),
+        target:{provider:"github",provider_host:"github.com",owner:"example",name:"project",provider_repository_id:"17"}});
+      const digest = "sha256:" + String(n).padStart(64, "0");
+      ids.unshift(digest);
+      store.put({request, status:"succeeded", retryable:false, receipt_ref:{digest},
+        receipt:{completed_at:new Date(Date.UTC(2026,10,5,1,Math.floor(n / 2))).toISOString()}});
+    }
+    const first = store.list(selection);
+    const second = createRepositoryCustodyStore({root}).list({...selection,cursor:first.next_cursor});
+    const last = store.list({...selection,cursor:second.next_cursor});
+    assert.deepEqual([first,second,last].map(p => p.records.length),[25,25,5]);
+    assert.equal(last.next_cursor,null);
+    assert.deepEqual([first,second,last].flatMap(p => p.records.map(r => r.receipt_ref.digest)),ids);
+    assert.throws(() => store.list({...selection,view:"register",cursor:first.next_cursor}),{code:"repository_custody_page_invalid"});
+  } finally {rmSync(root,{recursive:true,force:true});}
 });

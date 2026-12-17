@@ -6098,9 +6098,15 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
     if (!response.ok) {
       throw mapOpenProjectError(response.status, responsePayload);
     }
-    const elements = Array.isArray(responsePayload?._embedded?.elements)
-      ? responsePayload._embedded.elements
-      : [];
+    if (!Array.isArray(responsePayload?._embedded?.elements)) {
+      throw new OpenProjectError(
+        "backend_contract_drift",
+        "Activity collection is missing.",
+        502,
+        "activity_collection_incomplete",
+      );
+    }
+    const elements = responsePayload._embedded.elements;
     // The work-package activities API returns an unpaginated Collection on
     // current OpenProject. Do not invent a backend page size: receipt readers
     // must consume that collection once rather than refetch it for every page.
@@ -6192,6 +6198,36 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
 
   return {
     captureDeliveryArtScope,
+    async probeIntakeSources({ compact = false, proposalsOnly = false } = {}) {
+      // These are project change hints, never a substitute for receipt proof.
+      async function latest(project, type) {
+        const query = new URLSearchParams({ filters: JSON.stringify([{ type: { operator: "=", values: [String(type)] } }]),
+          offset: "1", pageSize: "1", sortBy: JSON.stringify([["updatedAt", "desc"], ["id", "desc"]]) });
+        // OpenProject cannot select updatedAt or lockVersion individually.
+        // Preserve both on verification reads. Select only the newest typed
+        // identity on intervening page requests, under the same permissions.
+        if (compact) query.set("select", "total,count,offset,pageSize,elements/id,elements/type");
+        const response = await executeRequestWithRetry(joinUrl(config.baseUrl, `/api/v3/projects/${project}/work_packages?${query}`),
+          { method: "GET", headers: requestHeaders() }, { retries: 1 });
+        const payload = await readJson(response);
+        if (!response.ok) throw mapOpenProjectError(response.status, payload);
+        const rows = payload?._embedded?.elements;
+        const row = rows?.[0];
+        if (!Number.isSafeInteger(payload?.total) || payload.total < 0 || !Array.isArray(rows) ||
+            payload.offset !== 1 || payload.pageSize !== 1 || payload.count !== rows.length ||
+            rows.length !== Math.min(1, payload.total) || (payload.total && (!Number.isSafeInteger(row?.id) ||
+              row.id < 1 || (!compact && (!Number.isSafeInteger(row.lockVersion) || !Number.isFinite(Date.parse(row.updatedAt)))) ||
+              row._links?.type?.href !== "/api/v3/types/" + type))) {
+          throw new OpenProjectError("backend_contract_drift", "Incomplete Intake source revision.", 502);
+        }
+        return { total: payload.total, latest: row ? (compact ? [row.id] : [row.id, row.lockVersion, row.updatedAt]) : null };
+      }
+      if (proposalsOnly) return { proposals: await latest(config.projectIdentifier, config.ideaTypeId) };
+      const [delivery, proposals] = await Promise.all([
+        latest(config.deliveryProjectIdentifier, config.deliveryTopLevelTypeId), latest(config.projectIdentifier, config.ideaTypeId),
+      ]);
+      return { delivery, proposals };
+    },
     currentDeliveryArtReference,
     listFinalizedDeliveryReviewReferences,
     projectDeliveryArtReference,
@@ -6247,6 +6283,33 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
           responsePayload.status ??
           "captured",
       };
+    },
+
+    async getIntakeIdeas(ids) {
+      if (!Array.isArray(ids) || ids.length > 50 || ids.some(id => !Number.isSafeInteger(id) || id < 1)) {
+        throw new TypeError("Expected at most one Intake page of Proposal IDs.");
+      }
+      const result = new Map();
+      if (!ids.length) return result;
+      const projectId = await proposalProjectId();
+      const query = buildIdeaListQuery(config, {limit:50, offset:1});
+      const filters = JSON.parse(query.get("filters"));
+      filters.push({id:{operator:"=", values:ids.map(String)}});
+      query.set("filters", JSON.stringify(filters));
+      const response = await executeRequestWithRetry(
+        joinUrl(config.baseUrl, `/api/v3/projects/${config.projectIdentifier}/work_packages?${query}`),
+        {method:"GET", headers:requestHeaders()}, {retries:1});
+      const payload = await readJson(response);
+      if (!response.ok) throw mapOpenProjectError(response.status, payload);
+      const rows = payload?._embedded?.elements;
+      if (!Array.isArray(rows) || payload.offset !== 1 || payload.total !== rows.length || payload.count !== rows.length ||
+          rows.some(row => !ids.includes(row.id) || row._links?.project?.href !== "/api/v3/projects/" + projectId ||
+            row._links?.type?.href !== "/api/v3/types/" + config.ideaTypeId) ||
+          new Set(rows.map(row=>row.id)).size !== rows.length) {
+        throw new OpenProjectError("backend_contract_drift", "Incomplete Intake source page.", 502);
+      }
+      for (const row of rows) result.set(row.id, mapWorkPackageToIdeaRecord(config,row));
+      return result;
     },
 
     async getIdea(recordId) {
@@ -6588,28 +6651,19 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
         throw mapOpenProjectError(response.status, responsePayload);
       }
 
-      const elements = Array.isArray(responsePayload?._embedded?.elements)
-        ? responsePayload._embedded.elements
-        : [];
-
+      const elements = responsePayload?._embedded?.elements;
+      if (!Array.isArray(elements) || elements.length > limit ||
+          !Number.isSafeInteger(responsePayload.total) || responsePayload.total < elements.length ||
+          responsePayload.count !== elements.length || responsePayload.pageSize !== limit ||
+          responsePayload.offset !== offset) {
+        throw new OpenProjectError("backend_contract_drift", "Proposal list metadata is incomplete.", 502, "proposal_page_invalid");
+      }
       return {
-        count:
-          typeof responsePayload?.count === "number"
-            ? responsePayload.count
-            : elements.length,
+        count: elements.length,
         items: elements.map((entry) => mapWorkPackageToIdeaRecord(config, entry)),
-        limit:
-          typeof responsePayload?.pageSize === "number"
-            ? responsePayload.pageSize
-            : limit,
-        offset:
-          typeof responsePayload?.offset === "number"
-            ? responsePayload.offset
-            : offset,
-        total:
-          typeof responsePayload?.total === "number"
-            ? responsePayload.total
-            : elements.length,
+        limit,
+        offset,
+        total: responsePayload.total,
       };
     },
 
@@ -6948,7 +7002,7 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       }
     },
 
-    async listDeliveryRegisterPage({ limit = 25, page = 1, scope = "history", search = "", recordId = null, includeOverviewMetadata = false, summaryOnly = false, status = null } = {}) {
+    async listDeliveryRegisterPage({ limit = 25, page = 1, scope = "history", search = "", recordId = null, includeOverviewMetadata = false, summaryOnly = false, status = null, intakeIndex = false, activityIndex = false } = {}) {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50 || !Number.isSafeInteger(page) || page < 1 || page > 100000 ||
           !["current", "history", "operating"].includes(scope) || typeof search !== "string" || search.length > 200 ||
           (recordId !== null && (!Number.isSafeInteger(recordId) || recordId < 1)) ||
@@ -6962,13 +7016,33 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       const id = recordId ?? (/^(?:delivery-)?[1-9][0-9]*$/.test(search) ? Number(search.replace("delivery-", "")) : null);
       if (id) filters.push({ id: { operator: "=", values: [String(id)] } });
       else if (search.trim()) filters.push({ subject: { operator: "~", values: [search.trim()] } });
-      const query = new URLSearchParams({ filters: JSON.stringify(filters), offset: String(page), pageSize: String(limit), sortBy: JSON.stringify([["id", "asc"]]) });
+      const order = activityIndex ? [["updatedAt", "desc"], ["id", "desc"]] : [["id", "asc"]];
+      const query = new URLSearchParams({ filters: JSON.stringify(filters), offset: String(page), pageSize: String(limit), sortBy: JSON.stringify(order) });
       const response = await executeRequestWithRetry(joinUrl(config.baseUrl, `/api/v3/projects/${config.deliveryProjectIdentifier}/work_packages?${query}`), { method: "GET", headers: requestHeaders() }, { retries: 1 });
       const payload = await readJson(response);
       if (!response.ok) throw mapOpenProjectError(response.status, payload);
       if (!Array.isArray(payload?._embedded?.elements) || payload._embedded.elements.length > limit ||
           !Number.isSafeInteger(payload.total) || !Number.isSafeInteger(payload.pageSize) || payload.pageSize < 1) {
         throw new OpenProjectError("backend_contract_drift", "Delivery page metadata is invalid.", 502, "delivery_page_invalid");
+      }
+      if (activityIndex && payload._embedded.elements.length) {
+        const projectId = await deliveryProjectId();
+        if (payload._embedded.elements.some(item => item?._links?.project?.href !== "/api/v3/projects/" + projectId ||
+            (item._links.parent?.href && !parseWorkPackageIdFromHref(item._links.parent.href)))) {
+          throw new OpenProjectError("backend_contract_drift", "Delivery activity scope is invalid.", 502);
+        }
+      }
+      if ((intakeIndex || activityIndex) && (payload.total < 0 || payload.offset !== page || payload.pageSize !== limit ||
+          payload.count !== payload._embedded.elements.length ||
+          payload.count !== Math.min(limit, Math.max(0, payload.total - (page - 1) * limit)) ||
+          payload._embedded.elements.some((row, index, rows) => !Number.isSafeInteger(row.id) || row.id < 1 ||
+            (!activityIndex && index > 0 && row.id <= rows[index - 1].id) ||
+            (activityIndex && (!Number.isSafeInteger(row.lockVersion) || !Number.isFinite(Date.parse(row.updatedAt)) ||
+              (index > 0 && (Date.parse(row.updatedAt) > Date.parse(rows[index - 1].updatedAt) ||
+                row.updatedAt === rows[index - 1].updatedAt && row.id >= rows[index - 1].id)))) ||
+            workPackageTypeName(row) !== "Epic" ||
+            row._links?.type?.href !== "/api/v3/types/" + config.deliveryTopLevelTypeId))) {
+        throw new OpenProjectError("backend_contract_drift", "Incomplete Intake inventory.", 502);
       }
       if((includeOverviewMetadata || summaryOnly) && (limit>25||payload.offset!==page||payload.pageSize!==limit||payload.count!==payload._embedded.elements.length||
         payload._embedded.elements.some((row,index,rows)=>!Number.isSafeInteger(row.id)||row.id<1||index>0&&row.id<=rows[index-1].id)))throw new OpenProjectError("backend_contract_drift","Delivery register continuation metadata is invalid.",502,"delivery_page_invalid");
@@ -6977,7 +7051,14 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       // verified top-level package count. Each request still reads one page.
       const roots = payload._embedded.elements.filter(item => !parseWorkPackageIdFromHref(item?._links?.parent?.href) && workPackageTypeName(item) === "Epic");
       let fieldMap = null;
-      if (roots.length && !summaryOnly) fieldMap = buildDeliveryInitiativeFieldEntryMap(await getWorkPackageFormPayload(roots[0].id, roots[0].lockVersion));
+      if (roots.length && !summaryOnly) {
+        try { fieldMap = buildDeliveryInitiativeFieldEntryMap(await getWorkPackageFormPayload(roots[0].id, roots[0].lockVersion)); }
+        catch (error) {
+          if (!activityIndex || [401,403].includes(error.statusCode)) throw error;
+          // The original journal can remain readable for a retired Epic.
+          // Owner-bound receipts require their own complete cross-check.
+        }
+      }
       return { targets: roots.map(item => {
           if (summaryOnly) return {
             recordId: item.id,
@@ -6986,12 +7067,15 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
             status: item._links?.status?.title ?? item.status,
           };
           const target=mapWorkPackageToPrototypeDeliveryTarget(config,item,fieldMap);
+          if (activityIndex) return { ...target, updatedAt: item.updatedAt, overview: {
+            target_pi: mapWorkPackageToDeliveryRecord(config,item,fieldMap).targetPi,
+          } };
           if(!includeOverviewMetadata)return target;
           const metadata=mapWorkPackageToDeliveryInitiative(config,item,fieldMap);
           return {...target,overview:{target_pi:metadata.targetPi,architecture_anchor_ref:metadata.architectureAnchorRef,required_upstream_ref:metadata.requiredUpstreamRef,initiative_family:metadata.initiativeFamily,lineage_role:metadata.lineageRole}};
         }),
         page: { number: page, has_more: page * payload.pageSize < payload.total,
-          ...((includeOverviewMetadata || summaryOnly) ? {total:payload.total,anchor:payload._embedded.elements.map(row=>row.id).join(",")}:{}), }, scope };
+          ...((includeOverviewMetadata || summaryOnly || intakeIndex || activityIndex) ? {total:payload.total,anchor:payload._embedded.elements.map(row=>row.id).join(",")}:{}), }, scope };
     },
 
     async listPrototypeDeliveryApplicationTargets({ includeOverviewMetadata = false, recordIds = null, currentOnly = false, operatingOnly = false, retainedOnly = false, statusOnly = false } = {}) {

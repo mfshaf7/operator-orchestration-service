@@ -1,3 +1,5 @@
+import { createDeliveryActivityReader } from "./delivery-activity-reader.js";
+import { createIntakeRegister } from "./delivery-intake-register.js";
 import { HttpError } from "./errors.js";
 import { decodePrototypeDeliveryTargetMarker } from "./delivery-ingress/prototype-adapter.js";
 
@@ -10,11 +12,12 @@ const unavailable = () => ({ state: "unavailable", detail: "Owner evidence could
 // Read composition only. Each workflow retains its original identity, trusted
 // activity checks and authorization. No history result grants command eligibility.
 export function createDeliveryHistoryReader({
+  intakeOptions, openProjectClient,
   deliveryService: delivery, prototypeDeliveryApplicationService: prototype, proposalWorkflowService: proposals,
   workDesignService: design, refinementService: refinement,
   deliveryCloseoutService: closeout, clock = () => new Date(),
 }) {
-  async function intakeForTarget(target, callerId, correlationId, observed = null) {
+  async function intakeForTarget(target, callerId, correlationId, observed = null, readProposal = null) {
     const ref = `openproject://work_packages/${target.recordId}`;
     if (target.recordRef !== ref) throw new HttpError(502, "delivery_history_target_mismatch", "Delivery target identity is inconsistent.");
     const native = observed ?? await prototype.readTarget({ recordId: target.recordId, callerId, correlationId });
@@ -36,7 +39,10 @@ export function createDeliveryHistoryReader({
       } };
     }
     if (native.source_kind === "proposal") {
-      const projection = await proposals.getProjection({ callerId, correlationId, proposalId: target.originIdeaRef });
+      if (!/^idea-[1-9]\d*$/.test(target.originIdeaRef)) return unavailable();
+      const request = { callerId, correlationId, proposalId: target.originIdeaRef };
+      const projection = readProposal ? await readProposal(target.originIdeaRef) : await proposals.getProjection(request);
+      if (!projection) return unavailable();
       if (projection.route?.target !== "delivery" || projection.handoff.target_record_ref !== ref ||
           projection.handoff.state !== "applied" || !projection.handoff.target_receipt_ref) {
         return { state: "unavailable", detail: "Proposal backlink exists, but its exact applied handoff receipt is not available.", data: null };
@@ -58,7 +64,7 @@ export function createDeliveryHistoryReader({
     return { state: "not-recorded", detail: "This target has no retained Proposal or Prototype ingress binding.", data: null };
   }
 
-  async function readIntake({ callerId, correlationId, cursor = null, limit = PAGE_LIMIT, page: requestedPage = null, deliveryId = null, search = "", scope = "history" }) {
+  async function collectIntake({ callerId, correlationId, cursor = null, limit = PAGE_LIMIT, page: requestedPage = null, deliveryId = null, search = "", scope = "history" }) {
     const size = Number(limit);
     if (!Number.isSafeInteger(size) || size < 1 || size > PAGE_LIMIT ||
         (cursor !== null && !/^after:[1-9][0-9]*$/.test(cursor)) ||
@@ -113,6 +119,12 @@ export function createDeliveryHistoryReader({
       }));
       for (let i = 0; i < results.length; i++) {
         const result = results[i], target = batch[i];
+        if (result.status === "rejected" && [401,403].includes(result.reason?.statusCode)) {
+          throw new HttpError(result.reason.statusCode, "intake_denied", "Intake access denied.");
+        }
+        if (deliveryId && result.status === "rejected" && result.reason?.statusCode !== 404) {
+          throw new HttpError(503, "intake_unavailable", "The original receipt could not be checked.");
+        }
         if (result.status === "fulfilled" && result.value.state === "current") sources.push(result.value.data);
         else issues.push({ target_ref: target.recordRef, state: "unavailable",
           detail: result.status === "fulfilled" ? result.value.detail : "Original owner evidence could not be verified." });
@@ -188,7 +200,23 @@ export function createDeliveryHistoryReader({
       history_state: activity.state === "unavailable" || Object.values(sections).some((s) => ["unavailable","partial"].includes(s.state)) ? "partial" : "current",
       mutation_authority: "none", projected_at: clock().toISOString() };
   }
-  return { readIntake, readHistory };
+  const register = createIntakeRegister({ ...intakeOptions, prototype, proposals, verify: intakeForTarget, clock });
+  async function readIntake(request) {
+    try {
+      const result = await collectIntake(request);
+      if (request.deliveryId) register.observeExact(request, result.sources[0] ?? null, !result.sources.length && !result.issues.length);
+      return result;
+    } catch (error) {
+      if ([401,403].includes(error.statusCode)) {
+        register.invalidate();
+        throw new HttpError(error.statusCode, "intake_denied", "Intake access denied.");
+      }
+      if (request.deliveryId && error.statusCode === 404) register.observeExact(request, null, true);
+      throw error;
+    }
+  }
+  const readActivity = createDeliveryActivityReader({ client: openProjectClient, proposals, verify: intakeForTarget, clock });
+  return { readActivity, readIntake, readHistory, readRegister: register.read, invalidateIntake: register.invalidate };
 }
 
 function activityProjection(page, ref, number, limit) {

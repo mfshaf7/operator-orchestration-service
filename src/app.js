@@ -1381,6 +1381,16 @@ async function handleLifecycleTransitionList({
 }) {
   const caller = authenticateCaller(request, config);
   assertLifecycleTransitionConfigured(lifecycleTransitionService);
+  // A conditional dashboard read is only meaningful for the unfiltered
+  // register. Authenticate on every probe, including an unchanged journal.
+  const version = url.searchParams.get("limit") === "100" &&
+      [...url.searchParams.keys()].every(key => key === "limit" || key === "cursor")
+    ? await lifecycleTransitionService.listVersion?.(caller.id) : null;
+  if (version && !url.searchParams.has("cursor") && request.headers["x-transition-version"] === version) {
+    response.writeHead(204, { "X-Transition-Version": version, "Cache-Control": "no-store" });
+    response.end();
+    return;
+  }
   const result = await lifecycleTransitionService.list({
     callerId: caller.id,
     correlationId: createCorrelationId(request),
@@ -1392,7 +1402,14 @@ async function handleLifecycleTransitionList({
     },
     limit: url.searchParams.get("limit"),
   });
-  sendJson(response, 200, result);
+  if (version) {
+    if (version !== await lifecycleTransitionService.listVersion(caller.id)) {
+      sendJson(response, 409, { error: "Transitions changed. Refresh the list." });
+      return;
+    }
+    response.setHeader("X-Transition-Version", version);
+  }
+  sendJson(response, 200, result, { cacheControl: "no-store" });
 }
 
 async function handleLifecycleTransitionHistory({
@@ -1431,11 +1448,18 @@ async function handleWorkflowActivityList({
       "Workflow activity projection is not configured for this runtime.",
     );
   }
+  const literal = request.headers["x-activity-contains"];
   const result = await workflowActivityService.list({
+    ...(literal !== undefined ? { literal } : {}),
     callerId: caller.id,
     correlationId: createCorrelationId(request),
     cursor: url.searchParams.get("cursor"),
+    ...(url.searchParams.get("window") === "true" ? { window: true } : {}),
+    ...(url.searchParams.get("summary") === "true" ? { summary: true } : {}),
     filters: {
+      ...(url.searchParams.has("event_id") ? { eventId: url.searchParams.get("event_id") } : {}),
+      ...Object.fromEntries(["start", "end"].filter(key => url.searchParams.has(key))
+        .map(key => [key, url.searchParams.get(key)])),
       sourceId: url.searchParams.get("source_id"),
       category: url.searchParams.get("category"),
       outcome: url.searchParams.get("outcome"),
@@ -1489,6 +1513,7 @@ async function handleProposalRepositoryResolution({ config, proposalId, proposal
 }
 
 async function handleProposalHandoffApplication({
+  invalidateIntake,
   config,
   proposalId,
   proposalWorkflowService,
@@ -1500,12 +1525,17 @@ async function handleProposalHandoffApplication({
   const application = await readJsonBody(request, {
     maxBytes: MAX_PROPOSAL_COMMAND_BODY_BYTES,
   });
-  const result = await proposalWorkflowService.applyHandoff({
-    application,
-    callerId: caller.id,
-    correlationId: createCorrelationId(request),
-    proposalId,
-  });
+  let result;
+  try {
+    result = await proposalWorkflowService.applyHandoff({
+      application,
+      callerId: caller.id,
+      correlationId: createCorrelationId(request),
+      proposalId,
+    });
+  } finally {
+    invalidateIntake();
+  }
   sendJson(response, result.replayed ? 200 : 201, result);
 }
 
@@ -1561,6 +1591,7 @@ function proposalRecordRef(proposalId) {
 }
 
 async function handlePrototypeDeliveryApplicationCreate({
+  invalidateIntake,
   config,
   prototypeDeliveryApplicationService,
   request,
@@ -1571,11 +1602,16 @@ async function handlePrototypeDeliveryApplicationCreate({
     canonical: true,
     maxBytes: MAX_PROTOTYPE_DELIVERY_APPLICATION_BODY_BYTES,
   });
-  const result = await prototypeDeliveryApplicationService.apply({
-    callerId: caller.id,
-    correlationId: createCorrelationId(request),
-    request: applicationRequest,
-  });
+  let result;
+  try {
+    result = await prototypeDeliveryApplicationService.apply({
+      callerId: caller.id,
+      correlationId: createCorrelationId(request),
+      request: applicationRequest,
+    });
+  } finally {
+    invalidateIntake();
+  }
   sendJson(response, result.resolution === "created" ? 201 : 200, result);
 }
 
@@ -6047,6 +6083,7 @@ async function handlePlatformOperation({
 
 export function createApp({
   membershipService = null,
+  intakeRoot = null,
   savedWorkService = null,
   agentConsoleService = null,
   audit = null,
@@ -6082,7 +6119,10 @@ export function createApp({
   workDesignService = null,
   workflowActivityService = null,
 }) {
-  const deliveryHistoryReader = createDeliveryHistoryReader({ deliveryService, prototypeDeliveryApplicationService,
+  const deliveryHistoryReader = createDeliveryHistoryReader({
+    openProjectClient,
+    intakeOptions: { root: intakeRoot, namespace: config.openProject, probe: openProjectClient?.probeIntakeSources },
+    deliveryService, prototypeDeliveryApplicationService,
     proposalWorkflowService, workDesignService, refinementService, deliveryCloseoutService });
   return async function app(request, response) {
     try {
@@ -7749,7 +7789,34 @@ export function createApp({
         const caller = authenticateCaller(request, config);
         assertProposalWorkflowConfigured(config);
         if ([...url.searchParams.keys()].some(key => !["query", "status", "ingress", "cursor", "view"].includes(key) || url.searchParams.getAll(key).length !== 1)) throw new HttpError(400, "proposal_register_query_invalid", "Select one Proposal search and filter set.");
-        const result = await proposalWorkflowService.getRegister({...Object.fromEntries(url.searchParams),callerId:caller.id,correlationId:createCorrelationId(request)});
+        const selection = Object.fromEntries(url.searchParams);
+        // Conditional overview and counts use the same authorization as full reads.
+        const probe = request.headers["x-proposal-version"];
+        const authorized = async read => {
+          try { return await read(); }
+          catch (error) {
+            if ([401,403].includes(error.statusCode)) {
+              throw new HttpError(error.statusCode, "proposal_register_denied", "Access to the Proposal register was denied.");
+            }
+            throw error;
+          }
+        };
+        const stamp = () => authorized(() => proposalWorkflowService.registerVersion?.(caller.id, selection));
+        const version = probe && !selection.cursor ? await stamp() : null;
+        if (version && version === probe) {
+          response.writeHead(204, { "X-Proposal-Version": version, "Cache-Control": "no-store" });
+          response.end();
+          return;
+        }
+        const result = await authorized(() => proposalWorkflowService.getRegister({...selection,callerId:caller.id,correlationId:createCorrelationId(request)}));
+        if (probe && !result.next_cursor) {
+          const current = await stamp();
+          const expected = selection.cursor ? probe : version;
+          if (expected && expected !== "check" && current !== expected) {
+            throw new HttpError(409, "proposal_register_changed", "Proposals changed. Refresh the list.");
+          }
+        }
+        if (version) response.setHeader("X-Proposal-Version", version);
         sendSourceProjection(response, request, result, () => ({ recordRef: "openproject://projects/workspace-proposals",
           sourceOwner: "workspace-proposals", sourceRef: sourceReadViewRef(url, {...result.selector,cursor:url.searchParams.get("cursor"),view:url.searchParams.get("view")}), sourceRevision: sourceRevisionDigest(result), sourceTimestamp: new Date().toISOString() }));
         return;
@@ -7802,6 +7869,7 @@ export function createApp({
       ) {
         await handleProposalHandoffApplication({
           config,
+          invalidateIntake: deliveryHistoryReader.invalidateIntake,
           proposalId: decodeURIComponent(url.pathname.split("/")[3]),
           proposalWorkflowService,
           request,
@@ -7846,6 +7914,7 @@ export function createApp({
       ) {
         await handlePrototypeDeliveryApplicationCreate({
           config,
+          invalidateIntake: deliveryHistoryReader.invalidateIntake,
           prototypeDeliveryApplicationService,
           request,
           response,
@@ -7983,6 +8052,34 @@ export function createApp({
         return;
       }
 
+      if (request.method === "GET" && url.pathname === "/v1/delivery-activity") {
+        const caller = authenticateCaller(request, config);
+        assertCallerIdentityBound(caller, "Delivery activity");
+        if (!config.deliveryArt?.workSession?.callerOperatorBindings) {
+          throw new HttpError(403, "delivery_activity_unbound", "Delivery activity requires an operator binding.");
+        }
+        const operatorId = deliveryWorkSessionOperatorId(request, config, caller);
+        const result = await deliveryHistoryReader.readActivity({ callerId: caller.id, operatorId,
+          correlationId: createCorrelationId(request), query: url.searchParams });
+        sendSourceProjection(response, request, result, () => ({
+          recordRef: "openproject://projects/workspace-delivery-art/activity", sourceOwner: "workspace-delivery-art",
+          sourceRef: sourceReadViewRef(url, Object.fromEntries(url.searchParams)),
+          sourceRevision: sourceRevisionDigest(result), sourceTimestamp: result.projected_at,
+        }));
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/v1/delivery-intake/register") {
+        const caller = authenticateCaller(request, config);
+        const result = await deliveryHistoryReader.readRegister({ callerId: caller.id,
+          correlationId: createCorrelationId(request), query: url.searchParams });
+        sendSourceProjection(response, request, result, () => ({
+          recordRef: "openproject://projects/workspace-delivery-art/intake", sourceOwner: "workspace-delivery-art",
+          sourceRef: sourceReadViewRef(url, Object.fromEntries(url.searchParams)),
+          sourceRevision: sourceRevisionDigest(result), sourceTimestamp: result.projected_at,
+        }));
+        return;
+      }
       if (request.method === "GET" && url.pathname === "/v1/delivery-intake/sources") {
         const caller = authenticateCaller(request, config);
         const result = await deliveryHistoryReader.readIntake({ callerId: caller.id,

@@ -93,3 +93,27 @@ test("unchanged history avoids repeated private-state parsing and writes invalid
   const page = await service.listActivity(identity);
   assert.equal(reads, 2); assert.equal(page.items[0].kind, "work-design-tree");
 });
+
+test("concurrent readers share a revision and late completion cannot restore older activity", async () => {
+  let revision = 1, reads = 0, release;
+  const wait = new Promise(resolve => { release = resolve; });
+  const service = createAgentConsoleService({
+    clock: now, operatorBindings: { "console-caller": "operator-1" },
+    store: {
+      activityVersion: async () => revision,
+      inspect: async project => {
+        const count = revision;
+        reads++;
+        if (count === 1) await wait;
+        return project({ sessions: { one: legacySession(undefined, undefined, count) } });
+      },
+    },
+  });
+  const old = service.listActivity(identity);
+  await new Promise(resolve => setImmediate(resolve));
+  revision++;
+  const current = await Promise.all(Array.from({ length: 4 }, () => service.listActivity(identity)));
+  release();
+  for (const page of [...current, await old, await service.listActivity(identity)]) assert.equal(page.items.length, 2);
+  assert.equal(reads, 2);
+});

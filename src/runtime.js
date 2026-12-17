@@ -444,6 +444,7 @@ export function createRuntime({
   });
   const app = createApp({
     membershipService,
+    intakeRoot: env.OOS_ART_WORK_STATE_ROOT ? path.join(deliveryArtWorkStateRoot(env), "delivery-intake-register") : null,
     savedWorkService: env.OOS_ART_WORK_STATE_ROOT ? createSavedWorkStore({ root: path.join(deliveryArtWorkStateRoot(env), "operator-saved-work") }) : null,
     agentConsoleService,
     audit,

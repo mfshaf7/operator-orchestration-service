@@ -14,12 +14,13 @@ function config() {
   });
 }
 
-async function invoke(app, { secret = "test-secret", url = "/v1/workflow-activity" } = {}) {
+async function invoke(app, { literal, secret = "test-secret", url = "/v1/workflow-activity" } = {}) {
   const request = Readable.from([]);
   Object.assign(request, {
     method: "GET",
     url,
     headers: {
+      ...(literal ? {"x-activity-contains": literal} : {}),
       "x-oos-caller-id": caller,
       "x-oos-caller-secret": secret,
     },
@@ -61,4 +62,32 @@ test("workflow activity API passes bounded filters and authenticated identity", 
 test("workflow activity API fails closed when identity or service is unavailable", async () => {
   assert.equal((await invoke(createApp({ config: config() }), { secret: "wrong" })).code, 401);
   assert.equal((await invoke(createApp({ config: config() }))).code, 503);
+});
+
+test("workflow activity forwards time, position, summary and exact event selection", async () => {
+  const calls = [];
+  const app = createApp({ config:config(), workflowActivityService: {
+    async list(input) { calls.push(input); return { events:[] }; },
+  } });
+  const bounds = "start=2026-12-16T00:00:00Z&end=2026-12-17T00:00:00Z";
+  await invoke(app, {url:"/v1/workflow-activity?limit=8&window=true&summary=true&"+bounds});
+  await invoke(app, {url:"/v1/workflow-activity?limit=1&event_id=example%3A1"});
+  assert.equal(calls[0].window, true);
+  assert.equal(calls[0].summary, true);
+  assert.equal(calls[0].filters.start, "2026-12-16T00:00:00Z");
+  assert.equal(calls[0].filters.end, "2026-12-17T00:00:00Z");
+  assert.equal(calls[1].filters.eventId, "example:1");
+  assert.ok(!calls[1].summary);
+});
+
+test("activity candidate narrowing stays behind caller authentication", async () => {
+  const calls=[];
+  const app = createApp({config:config(),workflowActivityService:{
+    async list(input){calls.push(input);return {events:[]};}
+  }});
+  const selection = {url:"/v1/workflow-activity?window=true",literal:"receipt90"};
+  assert.equal((await invoke(app,{...selection,secret:"wrong"})).code,401);
+  assert.equal(calls.length,0);
+  assert.equal((await invoke(app,selection)).code,200);
+  assert.equal(calls[0].literal,selection.literal);
 });

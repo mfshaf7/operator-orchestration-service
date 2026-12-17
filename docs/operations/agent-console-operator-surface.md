@@ -308,3 +308,10 @@ supplies only scoped Platform observations, bounded event codes and owner
 recovery guidance. OOS requires a read-only scope, a matching component
 reference and an answer or clarification without edits. Recovery procedures
 remain available in the Console if the assistant path is unavailable.
+
+## Review retained activity
+
+Earlier pages remain scoped to the caller, bound operator and query. A change
+in the source revision invalidates reuse. If access is denied, check access
+again before reading any previously displayed entry. A temporary service
+failure can leave a stale result visible. Retry the read only.

@@ -48,3 +48,13 @@ test("OpenAPI projection preserves declared external JSON pointer and fails on u
  assert.equal(project("command.schema.json").properties.decision.$ref,"#/components/schemas/Command");
  assert.throws(()=>project("unknown.schema.json#/$defs/disposition_command"),/unsupported canonical schema ref/);
 });
+
+test("a count window returns no rows and needs a single native collection call", async () => {
+  const h = fixture();
+  const response = await invoke(h.app, "/v1/proposals/register?view=summary");
+  assert.equal(response.status, 200);
+  assert.deepEqual(h.reads, [{offset:1,limit:100}]);
+  assert.deepEqual(response.body.projection.records, []);
+  assert.equal(response.body.projection.counts.captured,31);
+  assert.equal(response.body.projection.next_cursor,null);
+});

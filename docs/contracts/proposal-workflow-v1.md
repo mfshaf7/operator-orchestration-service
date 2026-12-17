@@ -156,9 +156,18 @@ claims lifecycle implementation or downstream completion.
 
 ## Register and immutable decision evidence
 
-The read-only register bounds each request to25matching summaries and four
-native25-record pages, with exact selector-bound continuation and explicit
-whole-source counts. Its records retain source versions and optional scoped
+The register searches up to four native pages of 25 records per request and
+returns up to 25 matches. Search uses the full original text before the
+register shortens the body, triage summary and decision notes for display.
+A summary request reads one page of up to 100 records and returns only counts.
+Both use the same status rules and selector-bound continuation. Each cursor
+continues from the last scanned position using the original 25-record units.
+Only the final count window completes coverage of the matching backlog.
+Filter ingress before linked evidence reads in both paths. Keep offsets in
+source units even when an entire page is outside the selection. Require the
+source collection, total, returned count, requested page size and offset.
+Missing or inconsistent page metadata cannot establish an empty result.
+Register records retain source versions and optional scoped
 Delivery metadata, but their empty history is an unloaded placeholder.
 Selected snapshot/history reads retain current source and exact ID/version
 checks. New disposition events may carry the original accepted disposition

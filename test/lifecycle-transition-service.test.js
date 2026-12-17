@@ -446,3 +446,15 @@ test("bounded list and history expose owner-backed records without raw event det
   assert.equal("details" in history.entries[0], false);
   assert.equal(history.next_cursor, "history-before:1");
 });
+
+test("activity journal revision is rechecked after atomic replacement and integrity damage", async t=>{
+  const {root,service}=await fixture();
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const empty=await service.activitySnapshot({});
+  await create(service);
+  const page=await service.activitySnapshot({knownRevision:empty.revision});
+  assert.equal(page.transitions.length,1);
+  assert.equal((await service.activitySnapshot({knownRevision:page.revision})).unchanged,true);
+  await writeFile(path.join(root,"journal.json"),"{}");
+  await assert.rejects(service.activitySnapshot({knownRevision:page.revision}), /integrity validation/);
+});
