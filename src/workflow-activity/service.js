@@ -51,11 +51,23 @@ export function createWorkflowActivityService({
     correlationId,
     cursor = null,
     filters = {},
+    window = false,
+    summary = false,
+    literal = null,
     limit = null,
   }) {
     const pageSize = parseLimit(limit);
     const normalizedFilters = normalizeFilters(filters, registered);
-    const filterDigest = digest(normalizedFilters);
+    if (literal !== null && (!window || summary || typeof literal !== "string" ||
+        !/^[a-z0-9]{3,128}$/.test(literal))) {
+      invalid("workflow_activity_filter_invalid", "Invalid activity search window.");
+    }
+    // The caller can discard nonmatches using a necessary term, then match
+    // the entire phrase locally. Retain the previous cursor for plain reads.
+    const filterDigest = digest(literal ? [normalizedFilters, literal] : normalizedFilters);
+    // One owner traversal can replace up to four sparse 100-event windows.
+    // The response limit stays unchanged, even when every event matches.
+    const scanSize = literal ? 4 * pageSize : pageSize;
     const boundary = parseCursor(cursor, filterDigest);
     const selected = normalizedFilters.source_id
       ? [registered.get(normalizedFilters.source_id)]
@@ -63,10 +75,36 @@ export function createWorkflowActivityService({
 
     const results = await Promise.all(selected.map(async (source) => {
       try {
+        const select = (rows, sorted, prior) =>
+          selectCandidates(rows, normalizedFilters, boundary, scanSize + 1, sorted, prior);
+        select.capacity = scanSize + 1;
+        if (literal) {
+          // A dense search should be as cheap as the ordinary page. A full
+          // page plus one older event is sufficient to stop fetching earlier
+          // results. All later membership pages are still checked for ties.
+          const hits = new WeakMap();
+          select.floor = rows => {
+            if (rows.length === select.capacity) return rows.at(-1).occurred_at;
+            if (rows.length <= pageSize) return normalizedFilters.start;
+            let found = 0;
+            for (let i = 0; i + 1 < rows.length; i++) {
+              const row = rows[i];
+              if (!hits.has(row)) hits.set(row, containsActivityTerm(normalizeEvent(row, source), literal));
+              if (hits.get(row) && ++found === pageSize) return rows[i + 1].occurred_at;
+            }
+            return normalizedFilters.start;
+          };
+        }
+        select.index = events => events.sort(compareEvents);
         const result = await source.read({
           callerId,
           correlationId,
           limit: MAX_LIMIT,
+          start: normalizedFilters.start,
+          end: normalizedFilters.end,
+          before: boundary?.occurred_at,
+          selectionKey: JSON.stringify([filterDigest, cursor, pageSize]),
+          select,
         });
         return normalizeSourceResult(source, result, clock());
       } catch (error) {
@@ -98,9 +136,19 @@ export function createWorkflowActivityService({
     if (boundary) {
       events = events.filter((event) => followsBoundary(event, boundary));
     }
-    const hasMore = events.length > pageSize;
-    const page = events.slice(0, pageSize);
-    const last = page.at(-1);
+    // A sparse scan advances over rejected events too. Never move past
+    // an unreturned candidate, including when both workflow sources overlap.
+    const page = [];
+    let examined = 0;
+    while (examined < events.length && examined < scanSize && page.length < pageSize) {
+      const event = events[examined++];
+      if (!literal || containsActivityTerm(event, literal)) page.push(event);
+    }
+    const hasMore = examined < events.length;
+    const last = events[examined - 1];
+    const position = (event) => encodeCursor({
+      filter_digest: filterDigest, occurred_at: event.occurred_at, event_id: event.event_id,
+    });
     const partial = sourcesProjection.some((source) =>
       source.state !== "current" || source.truncated);
 
@@ -110,20 +158,28 @@ export function createWorkflowActivityService({
       projection_status: partial ? "partial" : "current",
       observed_at: clock().toISOString(),
       filters: normalizedFilters,
-      events: page,
-      next_cursor: hasMore && last
-        ? encodeCursor({
-            filter_digest: filterDigest,
-            occurred_at: last.occurred_at,
-            event_id: last.event_id,
-          })
-        : null,
+      events: summary ? page.map(event => ({
+        ...event, evidence_refs: [], receipt_ref: null, causation_id: null, correlation_id: null,
+      })) : page,
+      next_cursor: hasMore && last ? position(last) : null,
+      ...(window ? { positions: page.map(position) } : {}),
       sources: sourcesProjection.sort((left, right) =>
         left.source_id.localeCompare(right.source_id)),
     };
   }
 
   return { list };
+}
+
+// Use only verified, operator-visible event fields. The display can add
+// wording, so the Console supplies a term only when the raw text must contain it.
+function containsActivityTerm(event, literal) {
+  return [
+    event.action.id, event.action.label, event.actor.ref, event.category, event.causation_id,
+    event.correlation_id, event.event_id, event.outcome, event.receipt_ref, event.source.authority,
+    event.source.label, event.source.owner, event.subject.label, event.subject.ref,
+    event.summary, ...event.evidence_refs,
+  ].some(value => value && value.toLowerCase().includes(literal));
 }
 
 function normalizeSourceResult(source, result, observedAt) {
@@ -239,7 +295,23 @@ function normalizeFilters(filters, sources) {
     category: nullableText(filters.category, "category"),
     outcome: nullableText(filters.outcome, "outcome"),
     subject_ref: nullableText(filters.subjectRef, "subject_ref"),
+    ...(filters.eventId != null ? { event_id: nullableText(filters.eventId, "event_id") } : {}),
   };
+  if (filters.eventId != null && (!normalized.event_id || normalized.event_id.length > 1024)) {
+    invalid("workflow_activity_filter_invalid", "An exact event ID is required.");
+  }
+  for (const name of ["start", "end"]) {
+    if (filters[name] == null) continue;
+    const value = filters[name];
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) ||
+        !Number.isFinite(Date.parse(value)) || !new Date(value).toISOString().startsWith(value.slice(0, 19))) {
+      invalid("workflow_activity_filter_invalid", "Expected a UTC timestamp.");
+    }
+    normalized[name] = new Date(value).toISOString();
+  }
+  if (normalized.start && normalized.end && normalized.start >= normalized.end) {
+    invalid("workflow_activity_filter_invalid", "Start must precede end.");
+  }
   if (normalized.source_id && !sources.has(normalized.source_id)) {
     invalid("workflow_activity_filter_invalid", "source_id is not a registered activity source.");
   }
@@ -253,25 +325,64 @@ function normalizeFilters(filters, sources) {
 }
 
 function matchesFilters(event, filters) {
-  return (!filters.source_id || event.source.ref.startsWith(`${filters.source_id}:`)) &&
+  return (!filters.event_id || event.event_id === filters.event_id) &&
+    (!filters.start || Date.parse(event.occurred_at) >= Date.parse(filters.start)) &&
+    (!filters.end || Date.parse(event.occurred_at) < Date.parse(filters.end)) &&
+    (!filters.source_id || event.source.ref.startsWith(`${filters.source_id}:`)) &&
     (!filters.category || event.category === filters.category) &&
     (!filters.outcome || event.outcome === filters.outcome) &&
     (!filters.subject_ref || event.subject.ref === filters.subject_ref);
 }
 
+// Keep only a page and one lookahead. Normalize the selected owner records
+// before returning them. Never sort or copy the entire journal on a warm read.
+function selectCandidates(rows, filters, boundary, capacity, sorted = false, candidates = []) {
+  // A streaming source can retain its ordered candidates for this selection.
+  // Only new rows need filtering and insertion. Never share this array across reads.
+  let offset = 0;
+  if (sorted && boundary) {
+    let end = rows.length;
+    while (offset < end) {
+      const middle = (offset + end) >>> 1;
+      if (followsBoundary(rows[middle], boundary)) end = middle;
+      else offset = middle + 1;
+    }
+  }
+  for (; offset < rows.length; offset++) {
+    const row = rows[offset];
+    if (sorted && filters.start && Date.parse(row.occurred_at) < Date.parse(filters.start)) break;
+    if ((boundary && !followsBoundary(row, boundary)) ||
+        !matchesFilters({ ...row, source: { ref: row.source_ref } }, filters)) continue;
+    if (sorted) {
+      candidates.push(row);
+      if (candidates.length === capacity) break;
+      continue;
+    }
+    if (candidates.length === capacity && compareEvents(row, candidates.at(-1)) > 0) continue;
+    let low = 0, high = candidates.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (compareEvents(row, candidates[middle]) < 0) high = middle;
+      else low = middle + 1;
+    }
+    candidates.splice(low, 0, row);
+    if (candidates.length > capacity) candidates.pop();
+  }
+  return candidates;
+}
+
 function compareEvents(left, right) {
-  return right.occurred_at.localeCompare(left.occurred_at) ||
-    left.event_id.localeCompare(right.event_id);
+  return Date.parse(right.occurred_at) - Date.parse(left.occurred_at) ||
+    (left.event_id < right.event_id ? -1 : left.event_id > right.event_id ? 1 : 0);
 }
 
 function followsBoundary(event, boundary) {
-  return event.occurred_at < boundary.occurred_at ||
-    (event.occurred_at === boundary.occurred_at && event.event_id > boundary.event_id);
+  return compareEvents(event, boundary) > 0;
 }
 
 function parseLimit(value) {
   if (value === null || value === undefined || value === "") return DEFAULT_LIMIT;
-  const parsed = Number.parseInt(String(value), 10);
+  const parsed = /^\d+$/.test(String(value)) ? Number(value) : NaN;
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_LIMIT) {
     invalid("workflow_activity_limit_invalid", `limit must be between 1 and ${MAX_LIMIT}.`);
   }

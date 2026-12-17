@@ -220,3 +220,10 @@ The Console can read one retained revision at
 `GET /v1/model-operations/configuration/{revision}` to compare its settings
 with the current configuration before requesting restoration. This read
 uses the same caller and operator binding and never writes provider state.
+
+## Refresh a register
+
+Model and profile request lists reuse ordered reads while the source revision
+matches. A change during assembly can trigger a fresh read. A continuation
+means more items are available. Open the selected record for current details
+before deciding a request.

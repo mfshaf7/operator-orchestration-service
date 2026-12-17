@@ -117,8 +117,70 @@ export class OrchestrationControlIdempotencyConflictError extends Error {
   }
 }
 
+// Visibility timestamps are protobuf seconds plus nanos. Compare whole
+// seconds conservatively. Unknown timestamps and boundary ties require reads.
+function activitySecond(value) {
+  if (value?.seconds == null || (value.nanos != null &&
+      (!Number.isInteger(value.nanos) || value.nanos < 0 || value.nanos >= 1_000_000_000))) return NaN;
+  // Protobuf may return seconds as a number, decimal string or Long.
+  const raw = value.seconds;
+  if (!["number", "string", "bigint"].includes(typeof raw) &&
+      !(typeof raw === "object" && typeof raw.toNumber === "function")) return NaN;
+  if (!/^[0-9]{1,12}$/.test(String(raw))) return NaN;
+  const seconds = Number(raw);
+  return Number.isSafeInteger(seconds) && seconds > 0 && seconds < 253402300800
+    ? seconds * 1000 : NaN;
+}
+
+function outsideActivityWindow(execution, floor, end, before) {
+  if (execution.status !== 2) return false;
+  const started = activitySecond(execution.startTime);
+  const closed = activitySecond(execution.closeTime);
+  if (started > closed) return false;
+  return closed + 1000 <= floor || started >= end || started > before;
+}
+
 export function createTemporalAdapter({ config, clientFactory } = {}) {
   let clientPromise = null;
+  // Closed Temporal executions have immutable results. Revalidate membership
+  // through visibility on every request and never reuse an active projection.
+  const retained = new Map();
+  const pending = new Map();
+  let retainedBytes = 0;
+  const maxBytes = 16 * 1024 * 1024;
+
+  // Keep only fields used by the activity projector. A full sequential sweep
+  // must not evict each next hit when more runs exist than fit in memory.
+  async function activityRun(client, workflowId, runId, status) {
+    const key = JSON.stringify([workflowId, runId]);
+    if (retained.has(key)) return JSON.parse(retained.get(key));
+    if (!pending.has(key)) {
+      const read = readRetainedProjection(client.workflow.getHandle(workflowId, runId), status)
+        .then(run => {
+          const value = JSON.stringify({
+            run_id: run.run_id, last_projected_at: run.last_projected_at,
+            definition_id: run.definition_id, definition_version: run.definition_version,
+            correlation_ref: run.correlation_ref, causation_ref: run.causation_ref,
+            events: run.events.map(({ event_id, occurred_at, summary, state, node_id }) =>
+              ({ event_id, occurred_at, summary, state, node_id })),
+            controls: run.controls?.map(({ recorded_at, action, operator_id }) => ({ recorded_at, action, operator_id })),
+            artifact_refs: run.artifact_refs,
+            receipt_refs: run.receipt_refs?.map(({ receipt_id }) => ({ receipt_id })),
+            aggregate_receipt: run.aggregate_receipt && { receipt_id: run.aggregate_receipt.receipt_id },
+            control_availability: run.control_availability?.filter(item => item.available)
+              .map(({ action, authority }) => ({ available: true, action, authority })),
+          });
+          const cost = Buffer.byteLength(key) + Buffer.byteLength(value);
+          if (retainedBytes + cost <= maxBytes) {
+            retained.set(key, value);
+            retainedBytes += cost;
+          }
+          return value;
+        }).finally(() => pending.delete(key));
+      pending.set(key, read);
+    }
+    return JSON.parse(await pending.get(key));
+  }
 
   async function getClient() {
     if (!clientPromise) {
@@ -223,8 +285,11 @@ export function createTemporalAdapter({ config, clientFactory } = {}) {
       }
     },
 
-    async listRunPage({ limit = 25, cursor = null } = {}) {
-      if (!Number.isInteger(limit) || limit < 1 || limit > 25 || cursor !== null &&
+    async listRunPage({
+      limit = 25, cursor = null, activityStart, activityEnd, activityBefore, activityDeadline,
+      selectActivityBatch, activity = false,
+    } = {}) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > (activity ? 100 : 25) || cursor !== null &&
           (typeof cursor !== "string" || cursor.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(cursor))) {
         throw new TypeError("Invalid orchestration page selection.");
       }
@@ -238,14 +303,35 @@ export function createTemporalAdapter({ config, clientFactory } = {}) {
       if (!Array.isArray(page.executions) || page.executions.length > limit) throw new Error("Invalid Temporal run page.");
       const runs = [];
       const statuses = { 1:"RUNNING", 2:"COMPLETED", 3:"FAILED", 4:"CANCELED", 5:"TERMINATED", 6:"CONTINUED_AS_NEW", 7:"TIMED_OUT" };
-      for (const execution of page.executions) {
+      let floor = Date.parse(activityStart);
+      const end = Date.parse(activityEnd), before = Date.parse(activityBefore);
+      // The run register always reads the requested rows. Only the internal
+      // event reader has an event window and an independent read deadline.
+      const read = async (execution) => {
         if (!execution.execution?.workflowId || !execution.execution.runId) throw new Error("Invalid Temporal run identity.");
-        const handle = client.workflow.getHandle(execution.execution.workflowId, execution.execution.runId);
-        runs.push(await readRetainedProjection(handle, statuses[execution.status]));
+        const { workflowId, runId } = execution.execution;
+        const closed = activity && execution.status >= 2 && execution.status <= 7;
+        if (activity && outsideActivityWindow(execution, floor, end, before)) return null;
+        if (closed) return activityRun(client, workflowId, runId, statuses[execution.status]);
+        return readRetainedProjection(client.workflow.getHandle(workflowId, runId), statuses[execution.status]);
+      };
+      const width = activity ? 3 : 1;
+      for (let i = 0; i < page.executions.length; i += width) {
+        if (activity && Date.now() >= activityDeadline) {
+          return { runs, inspected: i, next_cursor: null, truncated: true };
+        }
+        const group = await Promise.all(page.executions.slice(i, i + width).map(read));
+        const projected = group.filter(Boolean);
+        if (activity && selectActivityBatch && projected.length) {
+          const nextFloor = Date.parse(selectActivityBatch(projected));
+          if (Number.isFinite(nextFloor)) floor = nextFloor;
+        } else {
+          runs.push(...projected);
+        }
       }
       const next = page.nextPageToken?.length ? Buffer.from(page.nextPageToken).toString("base64url") : null;
       if (next && (next === cursor || next.length > 4096)) throw new Error("Temporal continuation did not advance or exceeded its read budget.");
-      return { runs, next_cursor: next };
+      return { runs, next_cursor: next, ...(activity ? { inspected: page.executions.length } : {}) };
     },
 
     async listRuns({ limit = 50 } = {}) {

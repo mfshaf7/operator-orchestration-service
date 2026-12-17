@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { modelProfileDigest, modelProfileRequestError } from "./contracts.js";
 
@@ -121,6 +121,15 @@ export function createModelProfileRequestStore({ root }) {
     async get(requestId) {
       await initialize();
       return structuredClone((await load()).records[requestId] ?? null);
+    },
+    async revision() {
+      try {
+        const info = await stat(statePath, { bigint: true });
+        return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+      } catch (error) {
+        if (error.code === "ENOENT") return "empty";
+        throw error;
+      }
     },
     async list({ summary = false } = {}) {
       await initialize();

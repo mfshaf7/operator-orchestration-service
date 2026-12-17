@@ -16669,3 +16669,14 @@ test("native Refinement User projection preserves scoped login keys for hidden-l
  assert.equal(snapshot.tree.children[0].assignee_login,"runtime-team");assert.equal(snapshot.tree.children[0].responsible_login,"runtime-team");
  assert.deepEqual(snapshot.fieldMetadata['56'].assignee_login.allowed_values,["runtime-team"]);assert.deepEqual(snapshot.fieldMetadata['56'].responsible_login.allowed_values,["runtime-team"]);
 });
+
+test("Proposal reads distinguish a proven empty page from missing collection metadata", async () => {
+  const empty = { _embedded: { elements: [] }, total: 0, offset: 1, pageSize: 25, count: 0 };
+  const read = data => createOpenProjectClient({
+    config, requestImpl: async () => Response.json(data),
+  }).listIdeas({limit:25, offset:1});
+  assert.deepEqual(await read(empty), {items:[],count:0,limit:25,offset:1,total:0});
+  for (const patch of [{_embedded:{}}, {total:null}, {offset:2}, {count:1}, {pageSize:50}]) {
+    await assert.rejects(read({...empty, ...patch}), {statusCode:502});
+  }
+});

@@ -1,3 +1,4 @@
+import { sourceRevisionDigest } from "../console-source-authority.js";
 import { isDeepStrictEqual } from "node:util";
 import { createProposalRegisterReader } from "./register.js";
 import { parseIdeaId } from "../idea-model.js";
@@ -532,7 +533,7 @@ export function createProposalWorkflowService({
     }
     try {
       return assertProposalEvent(event);
-    } catch {
+    } catch (error) {
       throw new HttpError(
         502,
         "proposal_event_invalid",
@@ -629,8 +630,13 @@ export function createProposalWorkflowService({
     });
   }
 
-  async function projectionForRegister(record) {
+  async function projectionForRegister(record, { summary = false } = {}) {
     const state = parseProposalState(record.workflowState, record.updatedAt ?? new Date().toISOString());
+    // The confirmation journal can change count membership only for an
+    // accepted, unapplied route without a Delivery link. Rows still verify it.
+    if (summary && (record.status !== "accepted" || record.deliveryRef || state.handoff.state === "applied")) {
+      return projectionFromRecord(record, null, state);
+    }
     const resolution = state.repository_resolution;
     const gate = state.route?.source_custody;
     if (!resolution || gate?.repository_gate_state !== "resolved" ||
@@ -1292,9 +1298,34 @@ export function createProposalWorkflowService({
     getEvent,
     getHistory,
     getProjection,
+    async handoffEvent(proposalId, receiptRef) {
+      const events = await readAllEvents(parseIdeaId(proposalId));
+      const matches = events.filter(event => event.event_type === "handoff-applied" &&
+        event.proposal_id === proposalId && event.receipt_refs.includes(receiptRef));
+      return matches.length === 1 ? matches[0] : null;
+    },
+    async intakePageReader(proposalIds) {
+      const ids = [...new Set(proposalIds.map(parseIdeaId))];
+      const records = await openProjectClient.getIntakeIdeas(ids);
+      return async proposalId => {
+        const record = records.get(parseIdeaId(proposalId));
+        if (!record) return null;
+        return projectionForRegister(record);
+      };
+    },
     getSnapshot,
+    async registerVersion(callerId, selection) {
+      if (!openProjectClient.probeIntakeSources) return null;
+      const { cursor, ...scope } = selection;
+      if (scope.view !== "overview" && scope.view !== "summary") return null;
+      const stamp = await openProjectClient.probeIntakeSources({ proposalsOnly: scope.view === "overview" });
+      return sourceRevisionDigest(["proposal-list-v1", callerId, scope, stamp]);
+    },
     async getRegister({callerId,correlationId,...selection}={}) {
-      const result=await createProposalRegisterReader({openProjectClient,projectRecord:projectionForRegister})(selection);
+      const result=await createProposalRegisterReader({
+        openProjectClient, projectRecord: projectionForRegister,
+        ingressOf: record => sourceIngress(record.source?.surface),
+      })(selection);
       assertProposalContract("register-result.schema.json",result,"Proposal register");
       audit?.emit({event_type:"proposal.register.read",caller:{id:callerId},correlation_id:correlationId,status:"succeeded",record_count:result.records.length,source_total:result.source_total,has_more:result.next_cursor!==null});
       return result;

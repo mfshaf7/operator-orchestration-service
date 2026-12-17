@@ -2124,7 +2124,7 @@ collection filtering and retained local parent/type checks. Proposal rows reuse
 the fresh owner collection snapshot and reread their exact reciprocal source
 proof; Prototype rows retain trusted native activity reads. This prevents
 repeated descendant scans and schema-form reads from turning normal visible
-workspace refresh into a readiness timeout. No cross-request proof cache exists.
+workspace refresh into a readiness timeout. Read command eligibility and original receipts separately.
 
 
 ### Console Execution navigation and completion follow-up
@@ -2283,3 +2283,36 @@ Mixed results show verified links without claiming verification across
 all sessions. The completed child summary counts children with archived
 detail separately when no approved link or read failure takes precedence.
 These fields confer no readiness or permission to close work.
+
+## Delivery Home and Intake reads
+
+`GET /v1/delivery-activity` requires an authenticated caller and its bound
+`X-OOS-Operator-Id`. The operator binding determines My activity. A read
+cannot authorize a command. Use either of these query strings.
+
+- `view=recent&limit=8` reads the Home summary.
+- `view=history&area=all&person=all&q=&page=0&limit=20` opens history.
+  For later pages include the first response's `revision`. Start again at
+  page zero on a changed revision (409) or when changing the selection.
+
+The reader checks the project and root type, reads the journals of the
+selected Delivery roots and verifies recognized receipts against their
+sources. Child-only activity can be outside this view. A missing journal
+collection is a failed read. An empty collection with valid metadata can
+legitimately contain no events. Use the individual work item to investigate
+a gap.
+
+The reader processes roots in pages of 25 and up to three journals at a time.
+It checks a nine-second budget between calls, limits paged journals to 20
+pages and bounds projected events to 12 MiB. A single upstream request may
+take longer. Unverified or incomplete coverage sets `partial` and withholds
+the handoff total. When no usable results remain the read can fail.
+Check coverage before interpreting counts. Source hints are checked on
+each request. Complete snapshots can be reused for a minute and verified
+summaries for unchanged roots for up to five minutes. Loss of access
+invalidates retained activity.
+
+`GET /v1/delivery-intake/register` supports `origin=all`, `origin=proposal`
+and `origin=prototype`. Choose 25, 50 or 100 rows and keep the selection
+when following a cursor. Recorded and Unverified counts follow the selected
+filters. `handoff_total` describes the unfiltered population.

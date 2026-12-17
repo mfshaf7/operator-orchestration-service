@@ -195,17 +195,24 @@ create or attach receipt for the same requirement, not an unrelated existing lin
 The same authenticated `GET /v1/repository-custody/requests` supports
 `view=register`: one latest successful result per immutable provider repository.
 The default `requests` view retains original request history. Both are paged at
-no more than25 results per read; there is no250-request workspace-read limit.
+no more than 25 results per read. Both views support more than 250 requests.
 `provider_repository_id` and `proposal_id` select exact repository or Proposal
-history; cursors for indexed views bind their read selection. No read invokes
-GitHub, changes state or grants downstream authority. Source envelopes include
+history; cursors for indexed views bind their read selection. Reads leave GitHub and
+original requests unchanged and grant no downstream authority. Source envelopes include
 the selected read view.
 
-The existing canonical request files remain the system of record. Their derived
-in-process lookup metadata is reconstructed after restart and invalidated by
-atomic file changes, including another writer. Warm list reads load only their
-selected result bodies. Corrupt source metadata fails closed. No database,
-retention deletion or replacement receipt is introduced.
+Original requests remain authoritative. The first register traversal builds a
+disposable lookup in `register-index-v1.json` under the existing private custody
+directory. It holds request and provider identifiers, correlation, status,
+completion time and file revisions. It omits request bodies and credentials.
+One atomic file with mode `0600` is limited to 8 MiB. Read-only storage and
+larger catalogs can still use the in-memory lookup.
+
+After restart the reader verifies the checksum, checks directory membership
+and compares each file revision. New or changed requests are read again and
+removed entries are dropped. The reader always opens the selected originals.
+An absent, incompatible or damaged lookup rebuilds from source. Corrupt source
+metadata still stops the read. The lookup is optional for recovery.
 
 New create/link effects require a valid `repo:` workspace identifier consistent
 with registration. Invalid identifiers stop before readiness/provider operations.
@@ -228,3 +235,9 @@ before the existing public Studio route can publish metadata. Private/internal,
 archived, mismatched or unknown sources cannot use that publication route.
 Private-capable Delivery retains its own approved source access and controls.
 Repository onboarding does not grant private Studio import or model context export.
+
+## Refresh the repository register
+
+The reader checks directory membership and file revisions before reusing a
+selection. Later pages can reuse that selection. A membership or record change
+can require rebuilding it. Open the repository to review current evidence.

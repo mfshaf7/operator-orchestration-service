@@ -1,3 +1,4 @@
+import { revisionReader } from "../revision-reader.js";
 import {reviewDecision,decisionReference} from './decisions.js';
 import { implementationStates, isHistorySearch, matchesHistorySearch, reviewStates } from "../model-history-search.js";
 import {
@@ -181,6 +182,12 @@ export function createModelProfileRequestService({
   store,
   securityOperatorIds = new Set(),
 }) {
+  const summaries = revisionReader(store, async () =>
+    (await store.list({ summary: true })).sort(compareRequests),
+    () => modelProfileRequestError("source_changed", "Request history changed during this read.", 409));
+  function compareRequests(left, right) {
+    return left.request.request_id === right.request.request_id ? 0 : left.request.request_id < right.request.request_id ? -1 : 1;
+  }
   async function create({ callerId, input, operatorId, lifecycleContext = null }) {
     assertOperatorBinding(operatorBindings, callerId, operatorId);
     const request = assertModelProfileContract("request.schema.json", structuredClone(input));
@@ -455,13 +462,15 @@ export function createModelProfileRequestService({
         throw modelProfileRequestError("list_invalid", "Select a supported search, filter, cursor and page size.", 400);
       }
       const query = q.trim().toLowerCase();
-      const records = (await store.list({ summary: view === "summary" }))
-        .filter((record) => record.owner_caller_id === callerId)
-        .filter((record) => matchesHistorySearch(query, record.request.profile_intent.display_name, record.request.request_id) &&
-          (reviewState === null || record.review_state === reviewState) &&
-          (implementationState === null || record.fulfillment_state === implementationState))
-        .filter((record) => !cursor || record.request.request_id > cursor)
-        .sort((left, right) => left.request.request_id === right.request.request_id ? 0 : left.request.request_id < right.request.request_id ? -1 : 1);
+      const source = view === "summary" ? await summaries() : (await store.list({ summary: false })).sort(compareRequests);
+      const records = [];
+      for (const record of source) {
+        if (record.owner_caller_id !== callerId || cursor && record.request.request_id <= cursor) continue;
+        if (matchesHistorySearch(query, record.request.profile_intent.display_name, record.request.request_id) &&
+            (reviewState === null || record.review_state === reviewState) &&
+            (implementationState === null || record.fulfillment_state === implementationState)) records.push(record);
+        if (records.length > limit) break;
+      }
       const page = records.slice(0, limit);
       return {
         schema_version: 1,

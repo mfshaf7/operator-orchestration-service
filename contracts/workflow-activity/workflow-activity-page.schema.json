@@ -27,6 +27,9 @@
         "source_id": { "$ref": "#/$defs/nullableText" },
         "category": { "$ref": "#/$defs/nullableText" },
         "outcome": { "$ref": "#/$defs/nullableText" },
+        "start": { "$ref": "#/$defs/timestamp" },
+        "end": { "$ref": "#/$defs/timestamp" },
+        "event_id": { "$ref": "#/$defs/text" },
         "subject_ref": { "$ref": "#/$defs/nullableText" }
       }
     },
@@ -35,7 +38,8 @@
       "maxItems": 100,
       "items": { "$ref": "#/$defs/event" }
     },
-    "next_cursor": { "$ref": "#/$defs/nullableText" },
+    "positions": { "type": "array", "maxItems": 100, "items": { "type": "string", "maxLength": 4096 } },
+    "next_cursor": { "type": ["string", "null"], "maxLength": 4096 },
     "sources": {
       "type": "array",
       "items": { "$ref": "#/$defs/sourceStatus" }

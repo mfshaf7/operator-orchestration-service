@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createWorkflowActivityService } from "../src/workflow-activity/service.js";
+import { createOrchestrationActivitySource } from "../src/workflow-activity/sources.js";
 import {
   ApplicationFailure,
   WorkflowExecutionAlreadyStartedError,
@@ -948,4 +950,209 @@ test("run pages follow Temporal continuation without projecting older unselected
   assert.equal(Buffer.from(calls[1].nextPageToken).toString(), "next-page");
   await assert.rejects(adapter.listRunPage({ limit: 100 }), /Invalid orchestration page/);
   await assert.rejects(adapter.listRunPage({ cursor: "../invalid" }), /Invalid orchestration page/);
+});
+
+test("activity verifies run visibility but only reuses immutable closed projections", async () => {
+  const projection = completedProjection();
+  let lookups=0,visibility=0;
+  const adapter = createTemporalAdapter({config:{namespace:"synthetic"},clientFactory:async()=>({workflow:{
+    workflowService:{async listWorkflowExecutions(){visibility++;return {executions:[
+      {execution:{workflowId:projection.workflow_id,runId:"finished"},status:2},
+      {execution:{workflowId:projection.workflow_id,runId:"running"},status:1},
+    ]};}},
+    getHandle(){lookups++;return {async result(){return projection},async query(){return projection}};}
+  }})});
+  await adapter.listRunPage({activity:true});
+  await adapter.listRunPage({activity:true});
+  assert.equal(visibility,2);assert.equal(lookups,3);
+});
+
+test("activity avoids sequential eviction above 256 small results and coalesces matching lookups",async()=>{
+  const projection=completedProjection();
+  let reads=0;
+  const executions=Array.from({length:257},(_,i)=>({
+    execution:{workflowId:projection.workflow_id,runId:"finished-"+i},status:2,
+  }));
+  const adapter=createTemporalAdapter({config:{namespace:"sample"},clientFactory:async()=>({workflow:{
+    workflowService:{async listWorkflowExecutions({nextPageToken}){
+      const start=Number(nextPageToken?.toString()??0);
+      return {executions:executions.slice(start,start+25),
+        nextPageToken:start+25<executions.length?Buffer.from(String(start+25)):null};
+    }},
+    getHandle(){return {async result(){reads++;return projection;}};}
+  }})});
+  async function sweep(){
+    let cursor=null,n=0;
+    do {
+      const page=await adapter.listRunPage({cursor,activity:true});
+      n+=page.runs.length;
+      cursor=page.next_cursor;
+    }while(cursor);
+    assert.equal(n,257);
+  }
+  await Promise.all([sweep(),sweep()]);
+  await sweep();
+  assert.equal(reads,257);
+});
+
+function activityDataset(count) {
+  const request = validTemporalWorkflowInput(normalizedRequest());
+  const base = Date.parse("2026-07-31T11:00:00.000Z");
+  return Array.from({length:count}, (_,i) => {
+    const runId = "oos:validation-readiness-run:v1:validation-readiness-" + (0xabc000+i).toString(16);
+    const at = seconds => new Date(base - i*60000 + 1000*seconds).toISOString();
+    const initial = createRunProjection({request,runId,workflowId:runId,temporalExecutionRunId:"run:"+i,timestamp:at(0)});
+    return projectWgcfResult(startRunAttempt(initial,at(1)),validWgcfResult(),at(2));
+  });
+}
+
+function activityReader(runs, decorate = () => {}) {
+  const calls = {lists:0, results:0, active:0, inFlight:0, peak:0};
+  const adapter = createTemporalAdapter({config:{namespace:"synthetic"}, clientFactory:async()=>({workflow:{
+    workflowService:{async listWorkflowExecutions({pageSize,nextPageToken}) {
+      calls.lists++;
+      const start = Number(nextPageToken?.toString() ?? 0);
+      const executions = runs.slice(start,start+pageSize).map((run,i)=>{
+        const item = {execution:{workflowId:run.workflow_id,runId:String(start+i)},status:2,
+          startTime:{seconds:Date.parse(run.created_at)/1000},
+          closeTime:{seconds:Date.parse(run.last_projected_at)/1000}};
+        decorate(item,start+i);
+        return item;
+      });
+      return {executions,nextPageToken:start+pageSize<runs.length?Buffer.from(String(start+pageSize)):null};
+    }},
+    getHandle(id,key) {
+      return {async result() {
+        calls.results++;
+        calls.peak=Math.max(calls.peak,++calls.inFlight);
+        await Promise.resolve();
+        calls.inFlight--;
+        return runs[Number(key)];
+      },async query() {calls.active++;return runs[Number(key)]}};
+    },
+  }})});
+  const service=createWorkflowActivityService({sources:[createOrchestrationActivitySource(adapter)]});
+  return {calls,service,adapter};
+}
+
+test("500 dated runs need five visibility pages and only the competitive results, even on a cold read",async()=>{
+  const runs=activityDataset(500);
+  const {calls,service}=activityReader(runs);
+  const options={callerId:"console",limit:25,window:true};
+  const page=await service.list(options);
+  assert.equal(page.projection_status,"current");
+  assert.equal(page.events.length,25);
+  assert.equal(calls.lists,5);
+  assert.equal(calls.results,9);
+  assert.ok(calls.peak<=3);
+  const again=await service.list(options);
+  assert.deepEqual(again.events,page.events);
+  assert.equal(calls.lists,10);
+  assert.equal(calls.results,9);
+  const older=await service.list({...options,cursor:page.next_cursor});
+  assert.equal(new Set([...page.events,...older.events].map(x=>x.event_id)).size,50);
+  assert.ok(calls.results<=20);
+});
+
+test("a late completion on the last page, ties, a running workflow and unknown times survive pruning", async()=>{
+  const runs=activityDataset(107);
+  const end="2026-07-31T12:04:00.000Z";
+  const latest=runs.at(-1);
+  // Rebuild a valid projection that started early and completed after all the others.
+  const request=validTemporalWorkflowInput(normalizedRequest());
+  const initial=createRunProjection({request,runId:latest.run_id,workflowId:latest.workflow_id,
+    temporalExecutionRunId:"run:106",timestamp:latest.created_at});
+  runs[106]=projectWgcfResult(startRunAttempt(initial,latest.created_at),validWgcfResult(),end);
+  const original=activityReader(runs,item=>{delete item.closeTime;delete item.startTime;});
+  const filtered=activityReader(runs,(item,i)=>{
+    if (i===100) item.closeTime={seconds:true};
+    if (i===101) item.closeTime={seconds:"1e2"};
+    if (i===102) delete item.closeTime;
+    if (i===103) item.closeTime={seconds:NaN};
+    if (i===104) item.status=1;
+    if (i===105) item.closeTime={seconds:Date.parse(runs[2].last_projected_at)/1000};
+  });
+  const options={callerId:"console",window:true,limit:8};
+  const first=await filtered.service.list(options);
+  assert.equal(first.events[0].occurred_at,end);
+  assert.equal(filtered.calls.active,1);
+  assert.ok(filtered.calls.results>=9&&filtered.calls.results<15);
+  // Compare every position against a complete scan in chronological order.
+  let cursor;
+  const ids=[];
+  do {
+    const page=await filtered.service.list({...options,cursor});
+    const all=await original.service.list({...options,cursor});
+    assert.deepEqual(page.events,all.events);
+    assert.deepEqual(page.positions,all.positions);
+    assert.equal(page.next_cursor,all.next_cursor);
+    cursor=page.next_cursor;
+    ids.push(...page.events.map(e=>e.event_id));
+    assert.ok(ids.length<=321);
+  } while(cursor);
+  assert.equal(new Set(ids).size,321);
+  assert.equal(ids.length,321);
+  assert.ok(filtered.calls.active>1);
+});
+
+test("a timestamp tie keeps the identity tie-breaker and the time range remains half open",async()=>{
+  const runs=activityDataset(12);
+  const tied={seconds:Date.parse(runs[0].last_projected_at)/1000};
+  const {calls,service}=activityReader(runs,entry=>{entry.closeTime=tied});
+  const page=await service.list({limit:1,callerId:"console"});
+  assert.equal(calls.results,12);
+  assert.equal(page.events.length,1);
+  const window=activityReader(runs);
+  const range=await window.service.list({callerId:"console",limit:25,filters:{
+    start:runs[4].last_projected_at,end:runs[2].created_at,
+  }});
+  assert.equal(range.events.length,4);
+  assert.equal(window.calls.results,2);
+  assert.equal(range.events.at(-1).occurred_at,runs[4].last_projected_at);
+});
+
+test("deadline and inspection limits report incomplete activity instead of a verified empty list",async()=>{
+  const {adapter,calls}=activityReader(activityDataset(5));
+  const expired=await adapter.listRunPage({activity:true,limit:100,activityDeadline:Date.now()-1});
+  assert.equal(expired.truncated,true);
+  assert.equal(calls.results,0);
+  let pages=0;
+  const source=createOrchestrationActivitySource({async listRunPage({limit}){
+    assert.equal(limit,100);
+    return {runs:[],inspected:limit,next_cursor:"page-"+(++pages)};
+  }});
+  const page=await createWorkflowActivityService({sources:[source]}).list({callerId:"console"});
+  assert.equal(pages,100);
+  assert.equal(page.projection_status,"partial");
+  assert.equal(page.sources[0].truncated,true);
+});
+
+test("activity search bounds result reads for common terms and follows sparse windows to the oldest run", async () => {
+  const runs = activityDataset(500);
+  const options = {callerId:"console",window:true,limit:100};
+  const dense = activityReader(runs);
+  const first = await dense.service.list({...options,literal:"operator"});
+  assert.equal(first.events.length,100);
+  assert.ok(first.next_cursor);
+  assert.equal(dense.calls.results,36);
+  const sparse = activityReader(runs);
+  const literal = runs.at(-1).run_id.split("-").at(-1);
+  const rows = [];
+  let cursor;
+  do {
+    const page = await sparse.service.list({...options,literal,cursor});
+    assert.equal(page.projection_status,"current");
+    rows.push(...page.events);
+    cursor = page.next_cursor;
+    assert.ok(sparse.calls.lists <= 20);
+  } while(cursor);
+  assert.equal(rows.length,3);
+  assert.ok(rows.every(row=>row.subject.ref===runs.at(-1).run_id));
+  assert.equal(sparse.calls.lists,20);
+  assert.equal(sparse.calls.results,500);
+  assert.ok(sparse.calls.peak<=3);
+  const again = await sparse.service.list({...options,literal:"doesnotmatch"});
+  assert.deepEqual(again.events,[]);
+  assert.ok(again.next_cursor);
+  assert.equal(sparse.calls.results,500);
 });

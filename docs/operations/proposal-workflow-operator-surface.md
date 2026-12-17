@@ -33,7 +33,7 @@ remain available.
 
 `GET /v1/proposals/register` is the authenticated read-only summary route.
 Optional `query`, `status`, `ingress` and opaque `cursor` select one bounded
-page. It returns at most 25matches after scanning at most four native 25-record
+page. It returns at most 25 matches after scanning at most four native 25-record
 collection pages. Status/source predicates and text search apply over source
 pages, so a sparse search may return an empty page with `next_cursor`; continue
 until that cursor is null. This is a bounded source scan, not an indexed query.
@@ -45,15 +45,32 @@ inventory ceiling silently removes older records. Linked Delivery status uses
 only exact candidate-page IDs and existing project/type/root constraints;
 unavailable metadata stays explicit, and denied metadata access fails closed.
 The register never opens every Proposal journal or expands Delivery child trees.
+When filtering by source, the service checks the recorded ingress first.
+Only the selected sources need linked Delivery and repository confirmation
+reads. Search can still match the resulting status and original body. An
+incomplete source page fails the read. Retry it before relying on counts.
 
 The Review filter includes captured, triaged and ready-to-route. Waiting
 includes waiting-on-repository and waiting-on-source. The non-retired filter
 excludes the same retired records omitted from the Proposal total.
 `view=summary` returns status counts and no rows for the current search and
 ingress. Continue with the same selection until the cursor is null, then add
-the counts across windows. The summary uses the same recorded status
+the counts across windows. Each count window reads up to 100 ideas in one
+collection request. It checks linked outcomes and repository confirmation
+events when they can change a count. A large backlog still requires multiple
+windows. The summary uses the same recorded status
 classification as the register. A failed linked Delivery read leaves the
-count unavailable when retirement cannot be confirmed.
+count unavailable when retirement cannot be confirmed. **All states** keeps
+the recorded link visible as **Needs Source**. A filter or search that depends
+on the missing outcome returns `proposal_register_status_unavailable`.
+Retry the same selection or choose **All states** and clear any search for
+the missing outcome. A recorded implementation stays complete. A repository
+awaiting its confirmation event stays in Waiting until the event is verified.
+
+Search checks the full source before the register sends short excerpts of
+the body, triage summary and decision notes. **Confirm repo** means the
+repository is already linked and its confirmation is pending. Open Handoff,
+then the existing request in Repositories to finish confirmation.
 
 Records have `summaryOnly: true` and an empty history placeholder. This means
 history is unloaded, not that it has no events. Open the exact selected source
@@ -231,3 +248,13 @@ The Console shows pending, failure and recorded-result feedback without gaining
 workflow authority. Its forms and advisor draft limits use the existing 2,000
 character command bounds. Existing source-version, deterministic replay,
 repository readiness, target review and approval checks remain authoritative.
+
+## Refresh the Proposal register
+
+A conditional overview read uses `X-Proposal-Version` for the same caller and
+selection. The service checks access before returning 204 for an unchanged
+source. Keep the version through the last page. A 409 means the source changed
+during the read. Discard the mixed pages and restart. A 401 or 403 clears the
+view. The Console can reuse a complete matching selection for up to five
+minutes. Manual refresh requests the rows again. The source version is a
+change hint based on project membership count and the latest item revision.

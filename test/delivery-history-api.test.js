@@ -19,3 +19,17 @@ test('native history GETs negotiate exact source envelopes without obtaining mut
   if(workflow==='delivery-package-history'){assert.equal(body.projection.mutation_authority,'none');assert.equal(body.projection.sections.intake.data.receipt_ref,'receipt:original');assert.equal(body.projection.sections.intake.data.recorded_at,null);}
  }
 });
+
+test("authenticate the index before probing either owner and reject ambiguous filters",async()=>{
+ let probes=0;
+ const app=createApp({config,openProjectClient:{async probeIntakeSources(){probes++;return {delivery:{total:0},proposals:{total:0}};}},
+   prototypeDeliveryApplicationService:{async listTargetPage(){return {scope:"history",targets:[],page:{number:1,total:0,has_more:false}};}}});
+ const path="/v1/delivery-intake/register";
+ assert.equal((await read(app,path,false)).status,401);
+ assert.equal((await read(app,path+"?status=all&status=consumed")).status,400);
+ assert.equal(probes,0);
+ const result=await read(app,path);
+ assert.equal(result.status,200);
+ assert.deepEqual(result.body.counts,{consumed:0,unverified:0});
+ assert.equal(probes,2);
+});

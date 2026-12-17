@@ -326,21 +326,38 @@ export function createAgentConsoleService({
 
   const activityRuntimeId = randomUUID();
   const activityPages = new Map();
-  let activityVersion = null;
+  const activityReads = new Map();
   return {
     recordsAdviceForCaller(callerId) { return Object.hasOwn(operatorBindings, callerId); },
     async listActivity({ callerId, operatorId, cursor = null, limit = 10 }) {
       assertOperatorBinding(operatorBindings, callerId, operatorId);
-      const version = await store.activityVersion();
-      if (version !== activityVersion) { activityPages.clear(); activityVersion = version; }
-      const key = JSON.stringify([callerId, operatorId, cursor, limit]);
-      let page = activityPages.get(key);
-      if (!page) {
-        page = assertAgentConsoleContract("activity-page.schema.json", await store.inspect(state => projectActivityPage(state, { callerId, operatorId, cursor, limit, runtimeId: activityRuntimeId, clock })));
-        if (activityPages.size >= 16) activityPages.delete(activityPages.keys().next().value);
-        activityPages.set(key, page);
+      // A slow read of an older file must never populate a newer revision.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const version = await store.activityVersion();
+        const key = JSON.stringify([version, callerId, operatorId, cursor, limit]);
+        let page = activityPages.get(key);
+        if (!page) {
+          let pending = activityReads.get(key);
+          if (!pending) {
+            pending = (async () => {
+              const value = await store.inspect(state => projectActivityPage(state, {
+                callerId, operatorId, cursor, limit, runtimeId: activityRuntimeId, clock,
+              }));
+              if (await store.activityVersion() !== version) return null;
+              const checked = assertAgentConsoleContract("activity-page.schema.json", value);
+              if (activityPages.size >= 16) activityPages.delete(activityPages.keys().next().value);
+              activityPages.set(key, checked);
+              return checked;
+            })().finally(() => activityReads.delete(key));
+            activityReads.set(key, pending);
+          }
+          page = await pending;
+          if (!page) continue;
+        }
+        assertOperatorBinding(operatorBindings, callerId, operatorId);
+        return { ...structuredClone(page), observed_at: currentTime(clock) };
       }
-      return { ...structuredClone(page), observed_at: currentTime(clock) };
+      throw new HttpError(503, "activity_changed", "AI activity changed during the read. Try again.");
     },
     trackAdvice: createAdviceTracker({ store, clock, runtimeId: activityRuntimeId,
       assertBinding: (callerId, operatorId) => assertOperatorBinding(operatorBindings, callerId, operatorId) }),

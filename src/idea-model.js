@@ -100,7 +100,10 @@ function normalizeLegacyTelegramSource(surface, sourceRef) {
   delete nativeRef.messageId;
   delete nativeRef.command;
 
-  return normalizeSourceIdentity({
+  // A historical record can lack both a source field and a legacy surface.
+  // Finish normalization here. Delegating an empty surface back to the
+  // dispatcher would recurse forever and take the whole source page down.
+  return omitNullishEntries({
     context_ref: omitNullishEntries({
       conversation_id: conversationId,
       conversation_type: conversationType,
@@ -112,7 +115,7 @@ function normalizeLegacyTelegramSource(surface, sourceRef) {
       ...(messageId ? { message_id: messageId } : {}),
       ...(command ? { command } : {}),
     }),
-    surface,
+    surface: trimOptionalString(surface) ?? "",
   });
 }
 
