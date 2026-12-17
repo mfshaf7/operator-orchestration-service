@@ -76,6 +76,15 @@ Check a changed or unreadable source, a denied caller, filtered continuation,
 concurrent opens and a process restart. Roll back the application with the
 matching Console revision. Retain the original requests and activity history.
 
+## OpenProject form boundary
+
+The OpenProject client changes are read-only. The typed collection probe,
+scoped proposal lookup, Delivery ordering and status checks use GET. Tests
+cover the project and type filters, page bounds and linked status lookup.
+There is no change to a writable field, allowed value, form schema, PATCH or
+creation request. Existing write paths still require their live form checks.
+This release does not submit a form to validate a register read.
+
 ## Artifact And Deployment Evidence
 
 The source candidate remains in review. Any publication needs exact owner
