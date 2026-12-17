@@ -207,6 +207,11 @@
           "200": {
             "description": "Verified event summaries",
             "content": {
+              "application/vnd.mfshaf7.console-source-projection+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleSourceProjectionV1"
+                }
+              },
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DeliveryActivityV1"
@@ -224,11 +229,6 @@
                   "handoff_total": 0,
                   "projected_at": "2026-12-01T03:00:00Z"
                 }
-              },
-              "application/vnd.mfshaf7.console-source-projection+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleSourceProjectionV1"
-                }
               }
             }
           },
@@ -240,12 +240,6 @@
           },
           "403": {
             "description": "Access denied"
-          },
-          "409": {
-            "description": "Revision changed"
-          },
-          "503": {
-            "description": "Activity unavailable"
           },
           "406": {
             "description": "The requested Console source projection version is not supported.",
@@ -274,6 +268,12 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Revision changed"
+          },
+          "503": {
+            "description": "Activity unavailable"
           }
         },
         "x-oos-owner": "operator-orchestration-service",
