@@ -28,7 +28,19 @@ jobs:
       - name: Install broker dependencies
         run: npm ci
 
-      - name: Run broker unit tests
+      - name: Prepare the reviewed Prototype Studio source for closure tests
+        env:
+          STUDIO_REVISION: c002269b8d8c8acaf03af2a7a56af711ad244557
+        run: |
+          studio="$RUNNER_TEMP/prototype-studio"
+          git init -q -b main "$studio"
+          git -C "$studio" fetch --no-tags https://github.com/mfshaf7/workspace-prototype-studio.git "$STUDIO_REVISION"
+          git -C "$studio" checkout -q --detach "$STUDIO_REVISION"
+          git -C "$studio" update-ref refs/remotes/origin/main "$STUDIO_REVISION"
+
+      - name: Run broker unit tests including Studio closure
+        env:
+          OOS_PROTOTYPE_STUDIO_ROOT: ${{ runner.temp }}/prototype-studio
         run: npm test
 
       - name: Validate deterministic orchestration bundle

@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { createCatalogBackendClient } from "../src/catalog/http-client.js";
 import { createWgcfRepositoryReadinessClient } from "../src/catalog/wgcf-readiness-client.js";
-import { instanceSourceProof } from "./fixtures/instance-source-authority.js";
+import { instanceSourceProof } from "../test-fixtures/instance-source-authority.js";
 
 const digest = `sha256:${"a".repeat(64)}`;
 const token = "1234567890abcdef12345678";

@@ -5,7 +5,7 @@ import { sourceControlEvidenceProfile } from "../src/delivery-art/application-ve
 import { createInstanceRecordReader } from "../src/instance-records/client.js";
 import { createConfiguredHostInstanceSourceReader } from "../src/instance-records/host-source-reader.js";
 import { planSourceOwnerBootstrap, sourceOwnerBootstrapPaths } from "../src/repository-owner-bootstrap/scaffold.js";
-import { instanceSourceProof } from "./fixtures/instance-source-authority.js";
+import { instanceSourceProof } from "../test-fixtures/instance-source-authority.js";
 
 const env = { OOS_INSTANCE_RECORDS_ENABLED: "true", OOS_INSTANCE_ID: "synthetic-installation" };
 const config = { baseUrl: "http://127.0.0.1:32199", instanceId: env.OOS_INSTANCE_ID,

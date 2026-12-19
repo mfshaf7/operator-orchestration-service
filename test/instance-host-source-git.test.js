@@ -4,7 +4,7 @@ import test from "node:test";
 import { createHostSourceGitReader } from "../src/instance-records/host-source-git.js";
 import { instanceSourceLocation, sourceWorktreeRelativePath } from "../src/instance-records/source-location.js";
 import { nativeSourceAuthorityRef } from "../src/repository-owner-bootstrap/private-source-reader.js";
-import { instanceSourceProof } from "./fixtures/instance-source-authority.js";
+import { instanceSourceProof } from "../test-fixtures/instance-source-authority.js";
 
 const workspaceRoot = "/synthetic/workspace";
 const authority = instanceSourceProof().source_authority;
