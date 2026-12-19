@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import test from "node:test";
 import { createConfiguredHostInstanceSourceReader } from "../src/instance-records/host-source-reader.js";
-import { instanceSourceProof } from "./fixtures/instance-source-authority.js";
+import { instanceSourceProof } from "../test-fixtures/instance-source-authority.js";
 
 const env = { OOS_INSTANCE_RECORDS_ENABLED: "true", OOS_INSTANCE_ID: "synthetic-installation",
   OOS_PLATFORM_OPERATION_PROVIDER_CALLER_ID: "synthetic-oos", OOS_PLATFORM_OPERATION_PROVIDER_CALLER_SECRET: "s".repeat(32),

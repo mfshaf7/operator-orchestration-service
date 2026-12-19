@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createWorkspaceInventoryRuntime } from "../src/workspace-inventory/runtime.js";
-import { instanceSourceProof } from "./fixtures/instance-source-authority.js";
+import { instanceSourceProof } from "../test-fixtures/instance-source-authority.js";
 
 async function runtime(t, fetchImpl) {
   const root = await mkdtemp(path.join(tmpdir(), "oos-native-readiness-"));

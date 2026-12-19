@@ -840,6 +840,13 @@ npm start
 npm test
 ```
 
+For the two Prototype Studio closure checks, set
+`OOS_PROTOTYPE_STUDIO_ROOT` to a Studio checkout with a matching
+`refs/remotes/origin/main` before running `npm test`. The validation workflow
+supplies a pinned revision outside the service checkout. Review that revision
+alongside any closure contract change. The tests write only to temporary
+clones. Without Studio, the local run reports both cases as skipped.
+
 `/readyz` currently checks both config completeness and live reachability of the
 configured OpenProject project. That gives the repo a concrete operator surface
 before runtime admission.
