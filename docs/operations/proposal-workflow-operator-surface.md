@@ -33,13 +33,30 @@ remain available.
 
 `GET /v1/proposals/register` is the authenticated read-only summary route.
 Optional `query`, `status`, `ingress` and opaque `cursor` select one bounded
-page. With no view selected, a first page reads 25 ideas at a time and returns at most 25 matches
+page. By default, a first page reads 25 ideas at a time and returns at most 25 matches
 from at most 100 ideas. After an aligned window with no matches, the next
 read can fetch all 100 at once. A partial result resumes at the last consumed
 idea, even when the source window was larger. Status/source predicates and text search apply over source
 pages, so a sparse search may return an empty page with `next_cursor`; continue
 until that cursor is null. This is a bounded source scan, not an indexed query.
 `source_total` is the whole source backlog count, not the filtered-match total.
+
+For the unfiltered register, send `first=25`, `first=50` or `first=100`
+alone. Request `X-Proposal-Counts: include` on entry and after a change.
+The service counts the first 100 records or fewer and returns the chosen
+page in the same response. A null `counts_next_cursor` completes the count.
+Otherwise, use it as the cursor for `view=summary` and follow the subsequent
+summary cursors to the end. The row cursor resumes after the chosen page
+with no `first` parameter. Permission loss clears the protected view.
+Discard incomplete totals on a changed source or `counts_unavailable`.
+Keep verified rows usable and retry the counts from the start. Routine
+row checks omit the count header and may receive an empty 204 response.
+
+Pass the original search text on every page and count request. The limit is
+200 UTF-16 units. An emoji can use two. The service trims the text and
+converts it to lowercase for matching. A letter like İ can turn into two
+characters. Keep the original text for the next request, even if the
+returned selector is longer.
 
 Use `view=search` for text or ingress filters in the Console. Each read
 examines up to 100 proposals. It returns matching rows for the selected

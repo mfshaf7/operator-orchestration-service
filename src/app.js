@@ -7834,8 +7834,14 @@ export function createApp({
       if (request.method === "GET" && url.pathname === "/v1/proposals/register") {
         const caller = authenticateCaller(request, config);
         assertProposalWorkflowConfigured(config);
-        if ([...url.searchParams.keys()].some(key => !["query", "status", "ingress", "cursor", "view"].includes(key) || url.searchParams.getAll(key).length !== 1)) throw new HttpError(400, "proposal_register_query_invalid", "Select one Proposal search and filter set.");
+        if ([...url.searchParams.keys()].some(key => !["query", "status", "ingress", "cursor", "view", "first"].includes(key) || url.searchParams.getAll(key).length !== 1)) throw new HttpError(400, "proposal_register_query_invalid", "Select one Proposal search and filter set.");
         const selection = Object.fromEntries(url.searchParams);
+        const countMode = request.headers["x-proposal-counts"];
+        const includeCounts = countMode === "include";
+        if (countMode !== undefined && !(includeCounts && selection.first ||
+            countMode === "only" && selection.view === "search" && selection.cursor)) {
+          throw new HttpError(400, "proposal_register_query_invalid", "Select a valid Proposal count mode.");
+        }
         // Conditional overview and counts use the same authorization as full reads.
         const probe = request.headers["x-proposal-version"];
         const authorized = async read => {
@@ -7856,15 +7862,18 @@ export function createApp({
         }
         const countsOnly = request.headers["x-proposal-counts"] === "only";
         const result = await authorized(() => proposalWorkflowService.getRegister({
-          ...selection, ...(countsOnly ? { countsOnly } : {}), callerId:caller.id, correlationId:createCorrelationId(request),
+          ...selection, ...(countsOnly ? { countsOnly } : {}), ...(includeCounts ? {includeCounts} : {}), callerId:caller.id, correlationId:createCorrelationId(request),
         }));
         // A project timestamp cannot prove a specific visible page is unchanged.
         // Verify its actual rows, links and journal state under current access.
         if (probe && !selection.view) {
-          const tag = sourceRevisionDigest([caller.id, selection, { ...result, records: result.records.map(row =>
+          // The row validator is also used by narrow, row-only refreshes.
+          // Never suppress an explicit request for a fresh count window.
+          const { counts, counts_unavailable, counts_next_cursor, ...visible } = result;
+          const tag = sourceRevisionDigest([caller.id, selection, { ...visible, records: result.records.map(row =>
             row.deliveryLink ? { ...row, deliveryLink: { ...row.deliveryLink, observedAt: null } } : row) }]);
           response.setHeader("X-Proposal-Version", tag);
-          if (probe === tag) {
+          if (!includeCounts && probe === tag) {
             response.writeHead(204, { "Cache-Control": "no-store" });
             response.end();
             return;
@@ -7878,7 +7887,7 @@ export function createApp({
         }
         if (version) response.setHeader("X-Proposal-Version", version);
         sendSourceProjection(response, request, result, () => ({ recordRef: "openproject://projects/workspace-proposals",
-          sourceOwner: "workspace-proposals", sourceRef: sourceReadViewRef(url, {...result.selector,cursor:url.searchParams.get("cursor"),view:url.searchParams.get("view")}), sourceRevision: sourceRevisionDigest(result), sourceTimestamp: new Date().toISOString() }));
+          sourceOwner: "workspace-proposals", sourceRef: sourceReadViewRef(url, {...result.selector,cursor:url.searchParams.get("cursor"),view:url.searchParams.get("view"),first:selection.first,counts:countMode}), sourceRevision: sourceRevisionDigest(result), sourceTimestamp: new Date().toISOString() }));
         return;
       }
 

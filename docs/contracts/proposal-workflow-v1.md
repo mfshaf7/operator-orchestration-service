@@ -18,7 +18,10 @@ draft host; it is not a Proposal record authority.
 - `contracts/proposal-workflow/overview-result.schema.json` defines the Console
   totals and revision-bound pages. Read the current record before acting.
 - `contracts/proposal-workflow/register-result.schema.json` defines selector-bound,
-  bounded read-only summaries; `summaryOnly` records are not submission authority.
+  bounded read-only summaries. The request accepts up to 200 UTF-16 units.
+  The response selector can contain up to 400 Unicode code points after
+  lowercasing. The form and request limit have not changed. A `summaryOnly`
+  record does not authorize submission.
 - `contracts/proposal-workflow/command.schema.json` defines versioned triage,
   disposition, and handoff commands.
 - `contracts/proposal-workflow/command-result.schema.json` defines the accepted
@@ -159,11 +162,25 @@ claims lifecycle implementation or downstream completion.
 
 ## Register and immutable decision evidence
 
-The register searches up to four native pages of 25 records per request and
+The default row reader searches up to four native pages of 25 records per request and
 returns up to 25 matches. Search uses the full original text before the
 register shortens the body, triage summary and decision notes for display.
 A summary request reads one page of up to 100 records and returns only counts.
-Both use the same status rules and selector-bound continuation. Each cursor
+
+An unfiltered opening can specify `first=25`, `first=50` or `first=100`.
+Without count mode, it reads just that page. With `X-Proposal-Counts: include`
+it reads up to 100 ideas once, returns at most `first_size` rows, and counts
+the entire window. Resume rows with `next_cursor` and no `first`. Resume
+counts separately with `view=summary` and `counts_next_cursor`. Never add
+counts from a row continuation. Do not show partial counts as totals.
+An off-page evidence failure can return verified rows with
+`counts_unavailable`. Access denial invalidates the read. The row
+validator excludes counts and cannot suppress an explicit opening count.
+The live reader checks for changes in Proposal and Delivery across count
+windows. A changed version requires a new count. This detects changes
+between windows without claiming a transactional snapshot.
+
+Rows and counts use the same status rules and selector-bound continuation. Each cursor
 continues from the last scanned position using the original 25-record units.
 Only the final count window completes coverage of the matching backlog.
 Filter ingress before linked evidence reads in both paths. Keep offsets in
