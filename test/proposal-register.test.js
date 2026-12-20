@@ -184,3 +184,151 @@ test("source-filtered Proposal search verifies only relevant links without losin
     for(const c of h.calls.filter(c=>c[0]==="linked"))assert.deepEqual(c[1],[902]);
   }
 });
+
+test("a same-size shift cannot repeat or skip an ID at a full or sparse boundary", async () => {
+  for (const options of [{}, {query:"missing"}, {view:"summary"}, {view:"overview"}]) {
+    for (const direction of ["insert", "remove"]) {
+      const h=fixture(251);
+      h.rows.forEach((row, i) => {
+        row.ideaId = "idea-" + (252 - i);
+        row.recordRef = "openproject://work_packages/" + (252 - i);
+      });
+      const first=await h.read(options);
+      assert.ok(first.next_cursor);
+      if (direction === "insert") {
+        h.rows.pop();
+        h.rows.unshift({...h.rows[0],ideaId:"idea-253",recordRef:"openproject://work_packages/253"});
+      } else {
+        h.rows.shift();
+        h.rows.push({...h.rows.at(-1),ideaId:"idea-1",recordRef:"openproject://work_packages/1"});
+      }
+      await assert.rejects(h.read({...options,cursor:first.next_cursor}),{code:"proposal_register_changed",statusCode:409});
+    }
+  }
+});
+
+test("search finds full review text and visible source, route and status labels in rows and counts", async () => {
+  const h=fixture(3,{lockVersion:1,updatedAt:"2026-11-05T00:00:00Z",workflowState:null,
+    source:{surface:"governance-operations-console"},triageSummary:null,operatorDecisionNotes:null});
+  h.rows[0].triageSummary="x".repeat(300)+" Triaged   elsewhere";
+  h.rows[1].operatorDecisionNotes="y".repeat(300)+" approved for\ntesting";
+  h.rows[2].status="accepted";
+  h.rows[2].deliveryRef="openproject://work_packages/901";
+  const service=createProposalWorkflowService({openProjectClient:h.client});
+  for(const [query,expected] of [["triaged elsewhere",["idea-3"]],["approved for testing",["idea-2"]],
+    ["console-created",["idea-3","idea-2","idea-1"]],["delivery retired",["idea-1"]],["unknown-token",[]]]) {
+    h.calls.length=0;
+    const page=await service.getRegister({query});
+    const summary=await service.getRegister({query,view:"summary"});
+    assert.deepEqual(page.records.map(r=>r.projection.proposal_id),expected,query);
+    assert.equal(Object.values(summary.counts).reduce((a,b)=>a+b),expected.length);
+    if (!expected.includes("idea-1")) assert.deepEqual(h.calls.filter(c=>c[0]==="linked"),[]);
+  }
+});
+
+test("only overlapping reads with the same caller and selection share work, including failures", async () => {
+  const h=fixture(31, {lockVersion:1, updatedAt:"2026-11-05T00:00:00Z", workflowState:null,
+    source:{surface:"governance-operations-console"},triageSummary:null,operatorDecisionNotes:null});
+  const audits=[];
+  const service=createProposalWorkflowService({openProjectClient:h.client,audit:{emit:e=>audits.push(e)}});
+  const read=(options={}) => service.getRegister({callerId:"alice", ...options});
+  const results = await Promise.all(Array.from({length:10}, (_,i) => read({correlationId:"tab-"+i})));
+  assert.equal(h.calls.length,1);
+  assert.equal(new Set(audits.map(e=>e.correlation_id)).size,10);
+  assert.ok(results.every(r=>r.records[0].projection.proposal_id==="idea-31" && r.records.length===25));
+  await Promise.all([read(), read({callerId:"bob"}), read({query:"no-match"}), read({view:"summary"})]);
+  assert.equal(h.calls.length,6);
+  await assert.rejects(read({callerId:"bob",cursor:results[0].next_cursor}),{code:"proposal_register_query_invalid"});
+  const original = h.client.listIdeas;
+  let denials = 0;
+  h.client.listIdeas=async()=>{denials++;throw Object.assign(new Error("denied"),{statusCode:403});};
+  const denied = await Promise.allSettled([read(),read()]);
+  assert.deepEqual(denied.map(result=>result.reason.statusCode),[403,403]);
+  assert.equal(denials,1);
+  h.client.listIdeas=original;
+  h.rows[0].title="Revised in another session";
+  assert.equal((await read()).records[0].projection.title,"Revised in another session");
+});
+
+test("gaps between Proposal IDs are allowed only when the previous position still matches", async () => {
+  const h = fixture(61);
+  const [oldest] = h.rows.splice(-1, 1);
+  h.rows.splice(25, 2);
+  const first = await h.read();
+  const next = await h.read({cursor:first.next_cursor});
+  assert.equal(next.records[0].projection.proposal_id,"idea-34");
+  h.rows.shift();
+  h.rows.push(oldest);
+  await assert.rejects(h.read({cursor:first.next_cursor}), {code:"proposal_register_changed"});
+});
+
+test("late matches continue across a wider read without skipping a partial page or reading an unrelated link", async () => {
+  const h = fixture(351);
+  for (const row of h.rows.slice(103,204)) row.title = "Late match";
+  const ids = [];
+  let cursor;
+  do {
+    const page=await h.read({query:"late match",cursor});
+    ids.push(...page.records.map(record=>record.projection.proposal_id));
+    cursor=page.next_cursor;
+  } while (cursor);
+  assert.deepEqual(ids, h.rows.slice(103,204).map(row=>row.ideaId));
+  h.calls.length=0;
+  do {
+    const page=await h.read({query:"absent",cursor});
+    assert.equal(page.records.length,0);
+    cursor=page.next_cursor;
+  } while (cursor);
+  assert.equal(h.calls.length,7);
+});
+
+test("purpose-specific overview counts every original, keeps active work and does not request Delivery", async () => {
+  const h = fixture(201, {status:"implemented"});
+  h.rows[2].status="captured";
+  h.rows[200].status="triaged";
+  const result=[];
+  let cursor=null;
+  do {
+    const page=await h.read({view:"digest",cursor});
+    result.push(page);
+    cursor=page.next_cursor;
+  } while(cursor);
+  assert.deepEqual(result.map(p=>p.lifecycle.implemented),[99,100,0]);
+  assert.equal(result[0].lifecycle.captured,1);
+  assert.equal(result[2].lifecycle.triaged,1);
+  assert.deepEqual(result.flatMap(p=>p.records.map(r=>r.projection.proposal_id)),["idea-201","idea-200","idea-199","idea-1"]);
+  assert.deepEqual(h.calls,[["list",1],["list",2],["list",3]]);
+  await assert.rejects(h.read({view:"summary",cursor:result[0].next_cursor}),{code:"proposal_register_query_invalid"});
+});
+
+test("filtered pages and status totals share the same source read without narrowing the counts", async () => {
+  const h = fixture(201);
+  h.rows[0].status="parked";
+  h.rows[200].status="accepted";
+  const first=await h.read({view:"search",query:"useful",status:"review"});
+  assert.equal(first.records.length,99);
+  assert.equal(first.counts.parked,1);
+  assert.equal(first.counts.captured,99);
+  assert.equal(h.calls.length,1);
+  const second=await h.read({view:"search",query:"useful",status:"review",cursor:first.next_cursor});
+  assert.equal(second.records.length,100);
+  const totals=await h.read({view:"search",query:"useful",status:"review",cursor:first.next_cursor,countsOnly:true});
+  assert.deepEqual(totals.counts,second.counts);
+  assert.deepEqual(totals.records,[]);
+  assert.equal(totals.next_cursor,second.next_cursor);
+  await assert.rejects(h.read({view:"search",query:"useful",countsOnly:true}),{code:"proposal_register_query_invalid"});
+  const last=await h.read({view:"search",query:"useful",status:"review",cursor:second.next_cursor});
+  assert.equal(last.counts["ready-to-route"],1);
+  assert.equal(last.next_cursor,null);
+  await assert.rejects(h.read({view:"search",query:"useful",status:"all",cursor:first.next_cursor}),{code:"proposal_register_query_invalid"});
+});
+
+test("a missing linked status leaves a certain text match visible without inventing totals",async()=>{
+  const h=fixture(1,{status:"accepted",deliveryRef:"openproject://work_packages/222"});
+  h.client.listPrototypeDeliveryApplicationTargets=async()=>{throw new Error("Delivery unavailable");};
+  const result=await h.read({view:"search",query:"useful"});
+  assert.equal(result.records[0].projection.proposal_id,"idea-1");
+  assert.equal(result.records[0].deliveryLink.sourceState,"unavailable");
+  assert.equal(result.counts,undefined);
+  await assert.rejects(h.read({view:"search",query:"useful",status:"done"}),{code:"proposal_register_status_unavailable"});
+});

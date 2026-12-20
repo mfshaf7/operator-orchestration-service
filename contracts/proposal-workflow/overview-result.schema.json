@@ -1,0 +1,533 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://workspace-governance.local/oos/proposal-workflow/overview-result.schema.json",
+  "title": "Proposal overview and pages V1",
+  "description": "Derived Console counts and bounded details under the current source permission. No command authority.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "view": {
+          "const": "workspace"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "confirmation": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "repository": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "review": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "confirmation",
+            "repository",
+            "review"
+          ]
+        },
+        "handoffs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "delivery": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "prototype": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "delivery",
+            "prototype"
+          ]
+        },
+        "lifecycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "captured": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "triaged": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "accepted": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rejected": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "implemented": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parked": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "captured",
+            "triaged",
+            "accepted",
+            "rejected",
+            "implemented",
+            "parked"
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "examples": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "proposal_id": {
+                "type": "string",
+                "pattern": "^idea-[1-9][0-9]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "proposal_id",
+              "title"
+            ]
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "view",
+        "revision",
+        "counts",
+        "handoffs",
+        "lifecycle",
+        "total",
+        "examples"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "view": {
+          "const": "moves"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "confirmation": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "repository": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "review": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "confirmation",
+            "repository",
+            "review"
+          ]
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^idea-[1-9][0-9]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^version-[0-9]+$"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "captured",
+                  "triaged",
+                  "ready-to-route",
+                  "repository",
+                  "confirmation"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "version",
+              "updatedAt",
+              "status"
+            ]
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "view",
+        "revision",
+        "counts",
+        "rows"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "view": {
+          "const": "handoffs"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "delivery": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "prototype": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "delivery",
+            "prototype"
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^idea-[1-9][0-9]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^version-[0-9]+$"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "prototype",
+                  "delivery"
+                ]
+              },
+              "packet": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "receipt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "version",
+              "updatedAt",
+              "target",
+              "packet",
+              "reference",
+              "receipt"
+            ]
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "view",
+        "revision",
+        "counts",
+        "total",
+        "rows"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "view": {
+          "const": "requests"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "proposalId": {
+                "type": "string",
+                "pattern": "^idea-[1-9][0-9]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "recordVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "recordRef": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sourceCurrent": {
+                "const": true
+              },
+              "gateState": {
+                "type": "string",
+                "minLength": 1
+              },
+              "resolution": {
+                "anyOf": [
+                  {
+                    "$ref": "https://workspace-governance.local/oos/proposal-workflow/repository-resolution-record.schema.json"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "resolvedRepositoryRef": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "recovery": {
+                "anyOf": [
+                  {
+                    "$ref": "https://workspace-governance.local/oos/proposal-workflow/repository-resolution-record.schema.json"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "proposalId",
+              "title",
+              "recordVersion",
+              "recordRef",
+              "sourceCurrent",
+              "gateState",
+              "resolution",
+              "resolvedRepositoryRef",
+              "recovery"
+            ]
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "view",
+        "revision",
+        "total",
+        "next_cursor",
+        "rows"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "view": {
+          "const": "attachments"
+        },
+        "revision": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^idea-[1-9][0-9]*$"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 49
+              }
+            },
+            "required": [
+              "id",
+              "index"
+            ]
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "view",
+        "revision",
+        "rows"
+      ]
+    }
+  ],
+  "example": {
+    "schema_version": 1,
+    "view": "workspace",
+    "revision": "988dcd95-bc4d-4c37-bb09-5d6567b93ba1",
+    "total": 0,
+    "examples": [],
+    "counts": {
+      "confirmation": 0,
+      "repository": 0,
+      "review": 0
+    },
+    "handoffs": {
+      "delivery": 0,
+      "prototype": 0
+    },
+    "lifecycle": {
+      "captured": 0,
+      "triaged": 0,
+      "accepted": 0,
+      "rejected": 0,
+      "implemented": 0,
+      "parked": 0
+    }
+  }
+}

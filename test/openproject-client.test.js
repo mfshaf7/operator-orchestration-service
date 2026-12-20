@@ -16680,3 +16680,14 @@ test("Proposal reads distinguish a proven empty page from missing collection met
     await assert.rejects(read({...empty, ...patch}), {statusCode:502});
   }
 });
+
+test("Proposal edits use the typed project and newest timestamp first with an ID tie-break",async()=>{
+  const client=createOpenProjectClient({config,requestImpl:async input=>{
+    const url=new URL(input);
+    assert.equal(url.pathname,"/api/v3/projects/"+config.projectIdentifier+"/work_packages");
+    assert.deepEqual(JSON.parse(url.searchParams.get("sortBy")),[["updatedAt","desc"],["id","desc"]]);
+    assert.deepEqual(JSON.parse(url.searchParams.get("filters")),[{type:{operator:"=",values:[String(config.ideaTypeId)]}}]);
+    return Response.json({total:0,count:0,offset:1,pageSize:100,_embedded:{elements:[]}});
+  }});
+  assert.deepEqual(await client.listIdeaChanges({limit:100,offset:1}),{items:[],total:0,limit:100,offset:1});
+});

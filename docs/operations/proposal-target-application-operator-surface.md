@@ -16,6 +16,16 @@ acknowledgement.
 
 ## API Sequence
 
+Before starting a prepared handoff, the authenticated Console requests
+GET /v1/proposal-target-applications/{application_id}?check=proposal using
+its stable application ID. Continue an existing review only for the same
+proposal, version and handoff packet. Only a matching **not-started**
+response confirms a ready proposal with no application. A timeout, denial,
+missing result or different application ID leaves Start unavailable.
+Retry checks status without submitting. Ordinary GET retains its previous
+caller-bound behavior. The first write checks for another application under
+the transaction lock. Existing retry and cancellation identities still apply.
+
 1. `POST /v1/proposal-target-applications/preparations` with one `proposal_id`.
    OOS derives the public Prototype identity as `prototype:proposal-<number>`
    and reads the current Proposal and Prototype Studio authority without

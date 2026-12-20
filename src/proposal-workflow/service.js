@@ -1,5 +1,6 @@
 import { sourceRevisionDigest } from "../console-source-authority.js";
 import { isDeepStrictEqual } from "node:util";
+import {createProposalOverview} from "./overview.js";
 import { createProposalRegisterReader } from "./register.js";
 import { parseIdeaId } from "../idea-model.js";
 import { HttpError } from "../errors.js";
@@ -75,17 +76,17 @@ function sourceIngress(surface) {
 
 function parseHistoryCursor(cursor) {
   if (cursor === null || cursor === undefined || cursor === "") {
-    return 1;
+    return { page: 1 };
   }
-  const match = /^activity-page:([1-9][0-9]*)$/.exec(cursor);
-  if (!match) {
+  const match = /^activity-page:([1-9][0-9]*)(?::([a-f0-9]{64}))?$/.exec(cursor);
+  if (!match || !Number.isSafeInteger(Number(match[1])) || (match[2] && match[1] === "1")) {
     throw new HttpError(
       400,
       "proposal_history_cursor_invalid",
       "Proposal history cursor is invalid.",
     );
   }
-  return Number.parseInt(match[1], 10);
+  return { page: Number(match[1]), revision: match[2] };
 }
 
 function commandSummary(command) {
@@ -448,8 +449,17 @@ export function createProposalWorkflowService({
   openProjectClient,
   readRepositoryCustody,
   requireRepositoryReady,
+  overview = {},
 }) {
   let automationUserRefPromise = null;
+  // Limit sharing to overlapping reads by the same authenticated caller.
+  // A settled value is never kept for a subsequent refresh.
+  const registerReads = new Map();
+  const overviewReader=createProposalOverview({...overview,source:openProjectClient,project:projectionForRegister});
+  const readRegister = createProposalRegisterReader({
+    openProjectClient, projectRecord: projectionForRegister,
+    ingressOf: record => sourceIngress(record.source?.surface),
+  });
 
   async function verifyRepositoryForUse({callerId, correlationId, ownerRepo, target}) {
     const name = typeof ownerRepo === "string" ? ownerRepo.replace(/^repo:/, "") : "";
@@ -557,16 +567,17 @@ export function createProposalWorkflowService({
     const hasMore = page * activityPage.pageSize < activityPage.total;
     return {
       events,
+      unpaged: activityPage.collectionMode === "unpaged" || activityPage.items.length > ACTIVITY_PAGE_SIZE,
       nextPage: hasMore ? page + 1 : null,
     };
   }
 
-  async function readAllEvents(recordId, onFirstPage = null) {
+  async function readAllEvents(recordId, firstPage) {
     const events = [];
     let page = 1;
     for (let index = 0; index < MAX_ACTIVITY_PAGES && page !== null; index += 1) {
       const result = await readEventPage({ page, recordId });
-      if (index === 0) onFirstPage?.(result);
+      if (page === 1) firstPage?.(result);
       events.push(...result.events);
       page = result.nextPage;
     }
@@ -577,7 +588,14 @@ export function createProposalWorkflowService({
         "Proposal history exceeds the bounded OOS scan limit.",
       );
     }
-    return events;
+    const ids = new Set();
+    for (const event of events) {
+      if (event.proposal_id !== "idea-" + recordId || ids.has(event.event_id)) {
+        throw new HttpError(502, "proposal_event_invalid", "The activity returned conflicting Proposal events.");
+      }
+      ids.add(event.event_id);
+    }
+    return events.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.event_id.localeCompare(b.event_id));
   }
 
   function projectionFromRecord(record, events = [], state = parseProposalState(record.workflowState, record.updatedAt ?? new Date().toISOString())) {
@@ -660,11 +678,11 @@ export function createProposalWorkflowService({
     return projectionFromRecord(record, [], state);
   }
 
-  async function getRecordAndEvents(proposalId, onFirstPage = null) {
+  async function getRecordAndEvents(proposalId, firstPage) {
     const recordId = parseIdeaId(proposalId);
     const record = await openProjectClient.getIdea(recordId);
     if (!record) throw new HttpError(404, "proposal_not_found", "Proposal was not found.");
-    const events = await readAllEvents(recordId, onFirstPage);
+    const events = await readAllEvents(recordId, firstPage);
     return { events, record, recordId };
   }
 
@@ -682,20 +700,56 @@ export function createProposalWorkflowService({
     return projection;
   }
 
-  async function getHistory({ callerId, correlationId, cursor, proposalId }) {
+  // A continuation names the exact immutable history the caller opened.
+  // Never use this copy for fresh reads, decisions, replay or permission checks.
+  let opened = null;
+  let expiry;
+  // Numeric continuations from existing clients address a provider page,
+  // including a page with no visible events after author filtering.
+  function nativeHistory(record, native, page) {
+    if (native.unpaged) return historyPage(record, native.events, null, page, false);
+    return assertProposalHistory({
+      schema_version: 1, proposal_id: record.ideaId, record_version: proposalRecordVersion(record.lockVersion),
+      events: native.events, next_cursor: native.nextPage ? "activity-page:" + native.nextPage : null,
+    });
+  }
+  function historyChanged() {
+    return new HttpError(409, "proposal_history_changed", "History changed. Reload the proposal to see the latest events.");
+  }
+  function historyPage(record, events, callerId, page, bound, expected) {
+    const start = (page - 1) * ACTIVITY_PAGE_SIZE;
+    if (page > 1 && start >= events.length) throw historyChanged();
+    const end = start + ACTIVITY_PAGE_SIZE;
+    const more = end < events.length;
+    const scope = [callerId, record.ideaId, record.lockVersion];
+    const revision = opened?.events === events ? opened.revision
+      : (expected || (bound && more)) ? sourceRevisionDigest([...scope, events]).slice(7) : null;
+    if (expected && revision !== expected) throw historyChanged();
+    if (revision && more && callerId && opened?.events !== events &&
+        Buffer.byteLength(JSON.stringify(events)) <= 2_097_152) {
+      opened = { revision, scope, events, until: performance.now() + 60_000 };
+      clearTimeout(expiry);
+      expiry = setTimeout(() => { opened = null; }, 60_000);
+      expiry.unref();
+    }
+    return assertProposalHistory({
+      schema_version: 1, proposal_id: record.ideaId,
+      record_version: proposalRecordVersion(record.lockVersion),
+      events: events.slice(start, end),
+      next_cursor: more ? "activity-page:" + (page + 1) + (revision ? ":" + revision : "") : null,
+    });
+  }
+
+  async function getHistory({ callerId, correlationId, cursor, proposalId, snapshotPages = false }) {
+    const { page, revision } = parseHistoryCursor(cursor);
     const recordId = parseIdeaId(proposalId);
     const record = await openProjectClient.getIdea(recordId);
-    const page = parseHistoryCursor(cursor);
-    const result = await readEventPage({ page, recordId });
-    const history = assertProposalHistory({
-      schema_version: 1,
-      proposal_id: proposalId,
-      record_version: proposalRecordVersion(record.lockVersion),
-      events: result.events,
-      next_cursor: result.nextPage === null
-        ? null
-        : `activity-page:${result.nextPage}`,
-    });
+    if (!record) throw new HttpError(404, "proposal_not_found", "Proposal was not found.");
+    const reusable = revision && opened?.revision === revision && opened.until > performance.now()
+      && isDeepStrictEqual(opened.scope, [callerId, proposalId, record.lockVersion]);
+    const history = revision || (snapshotPages && !cursor)
+      ? historyPage(record, reusable ? opened.events : await readAllEvents(recordId), callerId, page, true, revision)
+      : nativeHistory(record, await readEventPage({ page, recordId }), page);
     audit?.emit({
       caller: { id: callerId },
       correlation_id: correlationId,
@@ -707,18 +761,12 @@ export function createProposalWorkflowService({
     return history;
   }
 
-  // Selected-record clients need the projection and original first history page.
-  // Read one fresh record/event scan, rather than racing two independent scans.
-  async function getSnapshot({ callerId, correlationId, proposalId }) {
+  // Both the projection and first page come from a fresh activity read.
+  async function getSnapshot({ callerId, correlationId, proposalId, snapshotPages = false }) {
     let first;
     const { events, record } = await getRecordAndEvents(proposalId, page => { first = page; });
     const projection = projectionFromRecord(record, events);
-    const history = assertProposalHistory({
-      schema_version: 1, proposal_id: proposalId,
-      record_version: proposalRecordVersion(record.lockVersion),
-      events: first.events,
-      next_cursor: first.nextPage === null ? null : `activity-page:${first.nextPage}`,
-    });
+    const history = snapshotPages ? historyPage(record, events, callerId, 1, true) : nativeHistory(record, first, 1);
     audit?.emit({ caller: { id: callerId }, correlation_id: correlationId,
       event_type: "proposal.projection.read", proposal_id: proposalId,
       record_version: projection.record_version, status: "succeeded" });
@@ -1289,12 +1337,26 @@ export function createProposalWorkflowService({
     return { event, history: assertProposalHistory({ schema_version: 1, proposal_id: proposalId, record_version: projection.record_version, events: finalEvents.slice(-100), next_cursor: null }), projection, replayed: false };
   }
 
+  // A source commit may succeed even if its response is lost. Recheck
+  // the affected proposal even if the project timestamp did not move.
+  const tracked=operation=>async input=>{
+    try { return await operation(input); }
+    finally {overviewReader.invalidate(input?.proposalId??input?.evaluation?.proposal?.proposal_id);}
+  };
   return {
-    applyCommand,
+    async getOverview(selection,loadReceipts,correlationId) {
+      const result=await overviewReader.read(selection,loadReceipts);
+      assertProposalContract("overview-result.schema.json",result,"Proposal overview");
+      audit?.emit({event_type:"proposal.overview.read",caller:{id:"governance-operations-console"},
+        correlation_id:correlationId,status:"succeeded",view:result.view,record_count:result.rows?.length??0});
+      return result;
+    },
+    closeOverview:overviewReader.close,
+    applyCommand:tracked(applyCommand),
     checkRepositoryReadiness,
-    resolveRepositoryGate,
-    applyHandoff,
-    acknowledgePrototypeHandoff,
+    resolveRepositoryGate:tracked(resolveRepositoryGate),
+    applyHandoff:tracked(applyHandoff),
+    acknowledgePrototypeHandoff:tracked(acknowledgePrototypeHandoff),
     getEvent,
     getHistory,
     getProjection,
@@ -1317,15 +1379,22 @@ export function createProposalWorkflowService({
     async registerVersion(callerId, selection) {
       if (!openProjectClient.probeIntakeSources) return null;
       const { cursor, ...scope } = selection;
-      if (scope.view !== "overview" && scope.view !== "summary") return null;
-      const stamp = await openProjectClient.probeIntakeSources({ proposalsOnly: scope.view === "overview" });
-      return sourceRevisionDigest(["proposal-list-v1", callerId, scope, stamp]);
+      if (!["overview","summary","digest","search"].includes(scope.view)) return null;
+      const stamp = await openProjectClient.probeIntakeSources({ proposalsOnly: scope.view === "overview" || scope.view === "digest" });
+      return sourceRevisionDigest(["proposal-list-v2", callerId, scope, stamp]);
     },
     async getRegister({callerId,correlationId,...selection}={}) {
-      const result=await createProposalRegisterReader({
-        openProjectClient, projectRecord: projectionForRegister,
-        ingressOf: record => sourceIngress(record.source?.surface),
-      })(selection);
+      const key = callerId && JSON.stringify([callerId, selection]);
+      let operation = key && registerReads.get(key);
+      if (!operation) {
+        operation = readRegister({ ...selection, callerId });
+        if (key) {
+          registerReads.set(key, operation);
+          const clear = () => registerReads.delete(key);
+          operation.then(clear, clear);
+        }
+      }
+      const result = await operation;
       assertProposalContract("register-result.schema.json",result,"Proposal register");
       audit?.emit({event_type:"proposal.register.read",caller:{id:callerId},correlation_id:correlationId,status:"succeeded",record_count:result.records.length,source_total:result.source_total,has_more:result.next_cursor!==null});
       return result;

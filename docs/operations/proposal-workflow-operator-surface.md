@@ -33,13 +33,31 @@ remain available.
 
 `GET /v1/proposals/register` is the authenticated read-only summary route.
 Optional `query`, `status`, `ingress` and opaque `cursor` select one bounded
-page. It returns at most 25 matches after scanning at most four native 25-record
-collection pages. Status/source predicates and text search apply over source
+page. With no view selected, a first page reads 25 ideas at a time and returns at most 25 matches
+from at most 100 ideas. After an aligned window with no matches, the next
+read can fetch all 100 at once. A partial result resumes at the last consumed
+idea, even when the source window was larger. Status/source predicates and text search apply over source
 pages, so a sparse search may return an empty page with `next_cursor`; continue
 until that cursor is null. This is a bounded source scan, not an indexed query.
 `source_total` is the whole source backlog count, not the filtered-match total.
 
-The selector-bound cursor rejects another search or filter. Changed totals or
+Use `view=search` for text or ingress filters in the Console. Each read
+examines up to 100 proposals. It returns matching rows for the selected
+status and counts for every status in the same search. When the visible
+page is full, send `X-Proposal-Counts: only` on the remaining search
+continuations to finish totals without transferring more rows. An
+unavailable linked status can leave a certain text match visible with
+`counts_unavailable`. Keep totals unavailable. A search whose membership
+depends on the missing state cannot complete.
+
+`view=digest` remains available for previous clients. It returns per-page
+lifecycle counts, examples and action, repository and handoff source rows.
+The primary Console uses the separate overview below. The ordinary
+register still owns rich searches, including notes and linked outcomes.
+
+Use the cursor only for the original caller, view, search and filters.
+Every continuation retains its preceding source ID. At a gap in the
+descending IDs, a one-record read verifies the preceding position. Changed totals or
 continuation anchors return a conflict requiring a first-page refresh. No fixed
 inventory ceiling silently removes older records. Linked Delivery status uses
 only exact candidate-page IDs and existing project/type/root constraints;
@@ -67,8 +85,22 @@ Retry the same selection or choose **All states** and clear any search for
 the missing outcome. A recorded implementation stays complete. A repository
 awaiting its confirmation event stays in Waiting until the event is verified.
 
-Search checks the full source before the register sends short excerpts of
-the body, triage summary and decision notes. **Confirm repo** means the
+Search checks the full title, body, triage summary and decision notes
+before creating short excerpts. It includes the source, status labels,
+route, record identifiers and repository details. Search ignores case and
+repeated whitespace within a field. History remains a separate read.
+Delivery reads can skip links that cannot match under any possible status.
+A caller can send `X-Proposal-Version: check` and return the resulting
+version on a later check. An unchanged response has HTTP status 204 and
+requires a complete matching local result. Ordinary pages verify actual
+rows including linked status and confirmation. Search and overview checks
+use source changes and bypass reuse when confirmation is outstanding.
+Only overlapping reads of the same selection and caller share work. Each
+request keeps its own audit entry. After the response, the service retains
+no register result. If any overview or count page reports
+`recheck_required`, refresh the full selection on the next check. A
+confirmation can appear in the journal without a change to the proposal.
+ **Confirm repo** means the
 repository is already linked and its confirmation is pending. Open Handoff,
 then the existing request in Repositories to finish confirmation.
 
@@ -175,9 +207,17 @@ source version.
   `GET /v1/proposals/{proposal_id}/history`.
 - Read one event from
   `GET /v1/proposals/{proposal_id}/events/{event_id}`.
-- Follow `next_cursor` using the same history route's `cursor` query. Pages
-  remain bound to the exact Proposal ID and source version; a changed version
-  requires refresh rather than combining inconsistent history.
+- Send `X-Proposal-History: snapshot` when opening the record with history
+  or starting history. Follow `next_cursor` on the history route. Each page
+  includes up to 100 visible events, even if the provider returned all
+  activities at once. The continuation identifies the caller, record,
+  version and activity read. A fresh opening always rereads activity.
+- The service rechecks the record on each continuation. It may retain one
+  opened event list up to 2 MiB for 60 seconds in memory. On a miss it
+  rereads activity and compares the result. HTTP 409 requires reopening
+  from the first page. A numeric cursor from an older client continues
+  using provider page boundaries on paged sources. No command uses the copy.
+  The existing limit of 20 provider pages still applies to complete reads.
 - New `disposition-recorded` events optionally include `decision`, the exact
   accepted disposition command. Never replace an old event with current notes
   or route. Legacy events retain their original summary without fabricated
@@ -234,6 +274,15 @@ archived, mismatched or unknown sources cannot use that publication route.
 Private-capable Delivery retains its own approved source access and controls.
 Repository onboarding does not grant private Studio import or model context export.
 
+## New proposals
+
+Use a short title of 1 to 120 characters after trimming outer whitespace.
+Put the explanation in the description, up to 4,096 characters. The Console
+requires both fields. Other clients may omit the description. The service
+counts Unicode code points. It rejects an oversized field before writing
+and limits the entire new capture request to 64 KiB before parsing JSON.
+Keep the original details when checking a previous submission.
+
 ## Capture response recovery
 
 Console capture reuses the existing `/v1/ideas/lookup` source-identity lookup.
@@ -258,3 +307,52 @@ during the read. Discard the mixed pages and restart. A 401 or 403 clears the
 view. The Console can reuse a complete matching selection for up to five
 minutes. Manual refresh requests the rows again. The source version is a
 change hint based on project membership count and the latest item revision.
+
+## Console Proposal overview
+
+The Console calls `GET /v1/proposals/overview` with its own bound caller
+credential. Each request checks the original project with the configured
+OpenProject account. The service accepts only the dedicated Console caller.
+The summary has no write or approval authority.
+
+- `view=workspace` returns a revision, six lifecycle totals, three action
+  totals, two route totals and up to two recent examples.
+- `view=moves` uses that revision and returns at most 100 ordered matches.
+  The Console supplies matching action labels. The service searches titles
+  and proposal IDs literally. Short terms can scan the local index.
+- `view=requests` pages 25 verified repository requests with a cursor
+  bound to the revision and state. A changed list requires starting over.
+  `view=attachments` checks a batch of up to 50 repository result IDs
+  against confirmed uses. Always open the original before confirming.
+- `view=handoffs` reads one destination, optionally matching the original
+  500-record journal window by route and receipt. A revision conflict
+  requires a fresh read. A native handoff is a source report. It does
+  not prove independent target admission or replace the event journal.
+
+The private summary uses the Node SQLite module and FTS5 in the service
+process. With `OOS_ART_WORK_STATE_ROOT` configured, one API writer stores
+`proposal-overview/summary.db` below that root. Without it the service
+uses memory and cannot reuse the index after restart. Restrict the directory
+to the service account. It holds titles, identifiers, versions, status,
+times, route references and a digest of any associated custody request ID.
+The scope digest includes the source configuration and Console credential.
+Keep this file out of public artifacts. It is disposable. Never restore
+business records from it.
+
+On first use read typed proposals in pages of 100. Verify coverage and the
+project change marker before replacing a saved revision. Reopening checks the
+scope, permissions, table checksums and search index. A missing or invalid file
+triggers a rebuild. A denied project probe blocks reads. A new grant in the
+same running process requires rebuilding. On an unexpected read failure,
+retry from the Console. Leave OpenProject and the workflow journal intact.
+
+An unchanged read checks the project count and newest edit. A changed
+marker scans edits back through the entire previous time boundary. On a
+Proposal command the service rechecks the specific ID even after a lost
+response. It rechecks pending confirmations independently of proposal edits.
+An inventory shrink, unexplained membership mismatch, backward clock or
+one hour since the last build can require a full reconciliation on access.
+A project marker is a change hint. It cannot prove that unseen out-of-band
+changes preserving both count and newest edit did not occur. Verify source
+permissions and the selected original before any action. No user needs to
+start a background job. The old register remains independently readable.

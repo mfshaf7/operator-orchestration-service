@@ -58,7 +58,20 @@ const resultExample = { schema_version: 1, workflow_id: "proposal-target-applica
 const responseWithExample = (status = "200") => ({ ...response(status), [status]: { ...response(status)[status], content: { "application/json": { schema: ref("ProposalTargetResult"), example: resultExample } } } });
 source = upsertOpenApiPath(source, "/v1/proposal-target-applications/preparations", { post: { ...common, operationId: "prepareProposalTargetApplication", summary: "Read current Proposal and Prototype Studio target bindings", requestBody: { required: true, description: "Identify one current accepted Proposal; OOS derives its public-safe Prototype identity without mutation.", content: { "application/json": { schema: ref("ProposalTargetPreparationCommand"), example: { proposal_id: "idea-851" } } } }, responses: { "200": { description: "Current source and target bindings without mutation.", content: { "application/json": { schema: ref("ProposalTargetPreparation"), example: preparationExample } } }, ...errorResponses } } });
 source = upsertOpenApiPath(source, "/v1/proposal-target-applications", { post: { ...common, operationId: "submitProposalTargetApplication", summary: "Accept one bounded Proposal target command", requestBody: { required: true, description: "Submit the exact prepared Proposal and Prototype Studio bindings with explicit operator approval and replay identities. A cancelled zero-mutation application may restart only with an unchanged command identity and a freshly prepared target-authority binding.", content: { "application/json": { schema: ref("ProposalTargetCommand"), example: commandExample } } }, responses: responseWithExample("202") } });
-source = upsertOpenApiPath(source, "/v1/proposal-target-applications/{application_id}", { get: { ...common, operationId: "readProposalTargetApplication", summary: "Read Proposal target progress and evidence", parameters: [applicationId], responses: responseWithExample() } });
+const readResponses = responseWithExample();
+const { handoff_packet_digest, ...identity } = sourceBinding.properties;
+readResponses["200"].content["application/json"].schema = { oneOf: [
+  ref("ProposalTargetResult"), object({
+    schema_version: { type: "integer", const: 1 }, workflow_id: { type: "string", const: "proposal-target-application" },
+    application_id: text, status: { type: "string", const: "not-started" }, ...identity,
+  }),
+] };
+source = upsertOpenApiPath(source, "/v1/proposal-target-applications/{application_id}", { get: {
+  ...common, operationId: "readProposalTargetApplication", summary: "Read Proposal target progress and evidence",
+  parameters: [applicationId, { in: "query", name: "check", required: false, schema: { type: "string", enum: ["proposal"] },
+    description: "The Console can confirm a ready Proposal has no existing application. A missing or hidden record never authorizes a start." }],
+  responses: readResponses,
+} });
 for (const action of ["continue", "cancel"]) source = upsertOpenApiPath(source, `/v1/proposal-target-applications/{application_id}/${action}`, { post: { ...common, operationId: `${action}ProposalTargetApplication`, summary: `${action === "cancel" ? "Cancel" : "Continue"} an acknowledged Proposal target application`, parameters: [applicationId], requestBody: { required: true, description: `${action === "cancel" ? "Cancel" : "Continue"} the caller-bound application without accepting replacement workflow data.`, content: { "application/json": { schema: object({}), example: {} } } }, responses: responseWithExample() } });
 
 if (process.argv.includes("--check")) {

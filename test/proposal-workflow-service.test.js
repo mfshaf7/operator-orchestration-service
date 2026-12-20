@@ -124,6 +124,15 @@ test("cold browser can recover exact persisted acknowledgement after source comm
   assert.equal(register.records[0].history.events.length, 0);
   const countRequest = {callerId:input.callerId, view:"summary",query:"confirm repo"};
   assert.equal((await restarted.getRegister(countRequest)).counts["waiting-on-repository"], 1);
+  const ready = {callerId:input.callerId, view:"summary", query:"handoff review"};
+  const before = await restarted.getRegister(ready);
+  assert.equal(before.counts["ready-to-route"], 0);
+  assert.equal(before.recheck_required, true);
+  assert.equal((await restarted.getRegister({callerId:input.callerId,view:"overview"})).recheck_required,true);
+  const pendingOverview=await h.service.getOverview({view:"workspace"});
+  assert.deepEqual(pendingOverview.counts,{review:0,repository:0,confirmation:1});
+  const pendingPage=await h.service.getOverview({view:"requests",status:"confirmation"});
+  assert.equal(pendingPage.rows[0].recovery.receipt_ref,projection.repository_resolution.receipt_ref);
   const persisted = projection.repository_resolution;
   const rebuilt = { schema_version: 1, resolution_id: persisted.resolution_id, proposal_id: persisted.proposal_id,
     operator: input.resolution.operator, source: { ...input.resolution.source, record_version: persisted.source_version },
@@ -133,7 +142,15 @@ test("cold browser can recover exact persisted acknowledgement after source comm
   assert.equal(result.replayed, true);
   assert.equal(result.projection.repository_resolution_history_pending, false);
   assert.equal((await restarted.getRegister({ callerId: input.callerId })).records[0].projection.repository_resolution_history_pending, false);
+  const repairedOverview=await h.service.getOverview({view:"workspace"});
+  assert.notEqual(repairedOverview.revision,pendingOverview.revision);
+  assert.deepEqual(repairedOverview.counts,{review:1,repository:0,confirmation:0});
+  const attached=await h.service.getOverview({view:"attachments",revision:repairedOverview.revision,ids:"repository-custody-request:other,"+persisted.custody_request_id});
+  assert.deepEqual(attached.rows,[{id:"idea-851",index:1}]);
   assert.equal((await restarted.getRegister(countRequest)).counts["waiting-on-repository"], 0);
+  const repaired = await restarted.getRegister(ready);
+  assert.equal(repaired.counts["ready-to-route"], 1);
+  assert.equal(repaired.recheck_required, undefined);
   assert.equal((await restarted.getRegister({callerId:input.callerId,view:"summary"})).counts["ready-to-route"], 1);
   assert.equal(result.event.occurred_at, persisted.recorded_at);
   assert.equal(h.calls.filter(([name]) => name === "applyProposalWorkflowMutation").length, 1);
@@ -349,6 +366,13 @@ function createHarness({
     },
     async listIdeas({ limit, offset }) {
       return { items: [structuredClone(storedRecord)], total: 1, limit, offset };
+    },
+    async probeIntakeSources() {
+      return {proposals:{total:1,latest:[851,storedRecord.lockVersion,storedRecord.updatedAt]}};
+    },
+    async getIntakeIdeas(ids) {
+      assert.deepEqual(ids,[851]);
+      return new Map([[851,structuredClone(storedRecord)]]);
     },
     async getProposalAutomationUserRef() {
       return AUTOMATION_USER_REF;
@@ -1034,4 +1058,78 @@ test("new disposition event retains its original notes and route after a later s
  const later=createHarness({currentRecord:record({status:"parked",lockVersion:19,operatorDecisionNotes:"Later changed notes"}),activities:[{comment:encodeProposalEvent(original),createdAt:NOW,id:401,userRef:AUTOMATION_USER_REF,version:18}]});
  const history=await later.service.getHistory({callerId:command.operator.id,proposalId:command.proposal_id});
  assert.deepEqual(history.events.find(event=>event.event_id===original.event_id).decision,original.decision);
+});
+
+function longHistory(size, paged = false) {
+  let length = size, version = 17, reads = 0;
+  const activities = Array.from({ length: size + 1 }, (_, index) => ({
+    userRef: AUTOMATION_USER_REF,
+    comment: encodeProposalEvent({
+      schema_version: 1, event_id: 'proposal-event:851:review-' + index,
+      command_id: 'proposal-command:851:review-' + index, proposal_id: 'idea-851',
+      record_version: 'version-17', event_type: 'triaged', status_before: 'captured', status_after: 'triaged',
+      actor: { kind: 'operator', id: 'operator:review' }, receipt_refs: ['proposal-receipt:851:review-' + index],
+      summary: 'Reviewed', occurred_at: new Date(Date.parse(NOW) + index * 1000).toISOString(),
+    }),
+  }));
+  const service = createProposalWorkflowService({ openProjectClient: {
+    async getIdea() { return version ? record({ lockVersion: version }) : null; },
+    async getProposalAutomationUserRef() { return AUTOMATION_USER_REF; },
+    async listProposalActivities({ offset, pageSize }) {
+      reads++;
+      const start = paged ? (offset - 1) * pageSize : 0;
+      const items = activities.slice(start, paged ? Math.min(length, start + pageSize) : length);
+      return { offset, pageSize: paged ? pageSize : length, total: length, items, count: items.length };
+    },
+  } });
+  return { service, activities, reads: () => reads, append: () => length++, version: n => { version = n; } };
+}
+
+const historyInput = { callerId: 'console', proposalId: 'idea-851', snapshotPages: true };
+for (const paged of [true, false]) test('History pages contain only visible events in order, provider paging ' + paged, async () => {
+  const h = longHistory(251, paged);
+  h.activities[0].userRef = '/api/v3/users/23';
+  const snapshot = await h.service.getSnapshot(historyInput);
+  const ids = [];
+  let page = snapshot.history;
+  for (const size of [100, 100, 50]) {
+    assert.equal(page.events.length, size);
+    ids.push(...page.events.map(event => event.event_id));
+    if (size === 100) page = await h.service.getHistory({ ...historyInput, cursor: page.next_cursor });
+  }
+  assert.equal(page.next_cursor, null);
+  assert.deepEqual(ids, Array.from({length:250}, (_, n) => 'proposal-event:851:review-' + (n+1)));
+  assert.equal(h.reads(), paged ? 3 : 1);
+  assert.equal(snapshot.projection.last_event_ref, ids.at(-1));
+  const legacy = await h.service.getHistory({ ...historyInput, snapshotPages: false });
+  assert.equal(legacy.next_cursor, 'activity-page:2');
+  // Entry 0 is hidden. A legacy numeric cursor still points at the next
+  // provider page when the provider supports paging.
+  assert.equal(legacy.events.length, paged ? 99 : 100);
+  const pages = [...legacy.events];
+  let cursor = legacy.next_cursor;
+  while (cursor) {
+    const next = await h.service.getHistory({ ...historyInput, snapshotPages: false, cursor });
+    pages.push(...next.events);
+    cursor = next.next_cursor;
+  }
+  assert.deepEqual(pages.map(e => e.event_id), ids);
+  assert.equal(h.reads(), (paged ? 3 : 1) + 3);
+});
+
+test('Continuations use the opened history, refresh observes new activity even with the same proposal version', async () => {
+  const h = longHistory(100);
+  const first = await h.service.getSnapshot(historyInput);
+  assert.equal(first.history.next_cursor, null);
+  h.append();
+  const refreshed = (await h.service.getSnapshot(historyInput)).history;
+  assert.equal(refreshed.record_version, first.history.record_version);
+  const input = { ...historyInput, cursor: refreshed.next_cursor };
+  assert.match(input.cursor, /^activity-page:2:[a-f0-9]{64}$/);
+  await assert.rejects(h.service.getHistory({ ...input, callerId: 'another' }), { code: 'proposal_history_changed' });
+  assert.equal((await h.service.getHistory(input)).events[0].event_id, 'proposal-event:851:review-100');
+  h.version(18);
+  await assert.rejects(h.service.getHistory(input), { code: 'proposal_history_changed' });
+  h.version(0);
+  await assert.rejects(h.service.getHistory(input), { code: 'proposal_not_found' });
 });

@@ -347,3 +347,49 @@ test('readiness loss after an accepted target blocks publication while retaining
  assert.equal(writes,0);const retained=await service.project(accepted.application_id,{callerId:caller});
  assert.equal(retained.application_id,accepted.application_id);assert.ok(retained.failure);assert.notEqual(retained.status,'succeeded');
 });
+
+test("a Console start requires a verified empty proposal, including other application IDs", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "proposal-status-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createProposalTargetStore({ root });
+  const id = "proposal-prototype-application:proposal-851:851";
+  let current = projection();
+  const service = createProposalTargetService({ store, sourceClient: {}, proposalWorkflowService: {
+    getProjection: async () => current, verifyRepositoryForUse: async () => {},
+  }});
+  const check = () => service.project(id, {callerId:caller, checkProposal:true});
+  await assert.rejects(service.project(id, {callerId:caller}), {code:"proposal_target_not_found"});
+  const empty = await check();
+  assert.deepEqual(empty, {schema_version:1, workflow_id:"proposal-target-application", status:"not-started",
+    application_id:id, proposal_id:"idea-851", record_version:"version-21",
+    record_ref:current.record_ref, handoff_packet_ref:current.handoff.packet_ref});
+  assert.equal(await store.get(id), null);
+  await assert.rejects(service.project(id, {callerId:"other",checkProposal:true}), {statusCode:403});
+  current = projection({handoff:{state:"applied"}});
+  await assert.rejects(check(), {code:"proposal_target_proposal_not_ready"});
+  current = projection();
+  const input = command({authority_revision:"1".repeat(40), expected_state:{
+    source_revision:"1".repeat(40),registry_digest:"sha256:"+"2".repeat(64),record_present:false,record_digest:null}});
+  const prior = await service.submit({callerId:caller,input});
+  await assert.rejects(check(), {code:"proposal_target_not_found"});
+  await assert.rejects(service.submit({callerId:caller,input:{...input,application_id:id,idempotency_key:id}}),
+    {code:"proposal_target_idempotency_conflict"});
+  assert.equal(await store.get(id),null);
+  assert.deepEqual(await service.project(input.application_id,{callerId:caller}),prior);
+});
+
+test("the Console cannot infer availability from an application belonging to another caller", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "proposal-other-"));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  const service=createProposalTargetService({store:createProposalTargetStore({root}),sourceClient:{},
+    proposalWorkflowService:{getProjection:async()=>projection(),verifyRepositoryForUse:async()=>{}}});
+  const input=command({authority_revision:"1".repeat(40),expected_state:{source_revision:"1".repeat(40),
+    registry_digest:"sha256:"+"2".repeat(64),record_present:false,record_digest:null}});
+  input.application_id="proposal-prototype-application:proposal-851:851";
+  const read = () => service.project(input.application_id,{callerId:caller,checkProposal:true});
+  const own = await service.submit({callerId:"other",input});
+  await assert.rejects(read(), {code:"proposal_target_not_found",statusCode:404});
+  assert.deepEqual(await service.project(input.application_id,{callerId:"other"}),own);
+  await writeFile(path.join(root,"state.json"),"{}");
+  await assert.rejects(read(),{code:"proposal_target_storage_invalid"});
+});

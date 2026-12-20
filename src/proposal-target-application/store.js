@@ -18,6 +18,10 @@ async function acquire(lockPath) {
   return { assertHeld() { if (!live || child.exitCode !== null) throw proposalTargetError("lock_lost", "Proposal target transaction lock was lost.", 503); }, async release() { child.stdin.end(); await closed; } };
 }
 
+function applicationsFor(data, proposalId) {
+  return Object.values(data.records).filter(record => record.evaluation.proposal.proposal_id === proposalId);
+}
+
 export function createProposalTargetStore({ root }) {
   async function initialize() { await mkdir(root, { recursive: true, mode: 0o700 }); }
   async function load() {
@@ -57,7 +61,10 @@ export function createProposalTargetStore({ root }) {
           const id = key(record.evaluation.application_id);
           const idempotency = key(record.evaluation.idempotency_key);
           const existing = data.records[id];
-          if ((existing && existing.binding_digest !== record.binding_digest) || (data.keys[idempotency] && data.keys[idempotency] !== id)) {
+          // Two sessions can check availability before either submits. Compare
+          // the proposal again under the same lock as the first durable write.
+          if ((!existing && applicationsFor(data, record.evaluation.proposal.proposal_id).length) ||
+              (existing && existing.binding_digest !== record.binding_digest) || (data.keys[idempotency] && data.keys[idempotency] !== id)) {
             throw proposalTargetError("idempotency_conflict", "The application or idempotency key is bound to different target input.");
           }
           data.records[id] = structuredClone(record); data.keys[idempotency] = id; await save(data);
@@ -80,5 +87,7 @@ export function createProposalTargetStore({ root }) {
       });
     } finally { await lock.release(); }
   }
-  return { transact, async get(id) { await initialize(); return structuredClone((await load()).records[key(id)] ?? null); } };
+  return { transact,
+    async forProposal(proposalId) { return applicationsFor(await load(), proposalId); },
+    async get(id) { await initialize(); return structuredClone((await load()).records[key(id)] ?? null); } };
 }

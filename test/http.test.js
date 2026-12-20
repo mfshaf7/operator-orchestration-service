@@ -708,6 +708,53 @@ test("Proposal workflow routes fail early when machine-state persistence is abse
   );
 });
 
+test("capture checks the trimmed Unicode title before starting a write", async () => {
+  const titles = [];
+  const app = createApp({
+    config: createBaseConfig(),
+    ideaService: { async captureIdea(input) { titles.push(input.title); return { idea_id: "idea-12" }; } },
+    openProjectClient: {},
+  });
+  const send = title => executeRequest(app, {
+    method: "POST", url: "/v1/ideas/capture",
+    headers: { "Content-Type": "application/json", "x-oos-caller-id": "openclaw-telegram-enhanced", "x-oos-caller-secret": "test-secret" },
+    body: { title, operator: { id: "42" },
+      source: { surface: "telegram", integration_id: "default", native_ref: { command: "idea", message_id: "123" } } },
+  });
+  const limit = "📌".repeat(120);
+  const refused = await send(limit + "x");
+  assert.equal(refused.statusCode, 400);
+  assert.equal(refused.body.error, "validation_failed");
+  assert.match(refused.body.message, /title.*120/i);
+  assert.deepEqual(titles, []);
+  assert.equal((await send("  " + limit + "  ")).statusCode, 200);
+  assert.deepEqual(titles, [limit]);
+});
+
+test("capture bounds descriptions before writing, including requests that exceed the transport budget", async () => {
+  const descriptions = [];
+  const app = createApp({
+    config: createBaseConfig(),
+    ideaService: { async captureIdea(input) { descriptions.push(input.body); return { idea_id: "idea-12" }; } },
+    openProjectClient: {},
+  });
+  const send = body => executeRequest(app, {
+    method: "POST", url: "/v1/ideas/capture",
+    headers: { "Content-Type": "application/json", "x-oos-caller-id": "openclaw-telegram-enhanced", "x-oos-caller-secret": "test-secret" },
+    body: { title: "Review priorities", body, operator: { id: "42" },
+      source: { surface: "telegram", integration_id: "default", native_ref: { command: "idea", message_id: "123" } } },
+  });
+  const text = "📌".repeat(4096);
+  const refused = await send(text + "x");
+  assert.equal(refused.statusCode, 400);
+  assert.match(refused.body.message, /description.*4,?096/i);
+  assert.equal((await send(" ".repeat(65537))).statusCode, 413);
+  assert.equal((await send({ text })).statusCode, 400);
+  assert.deepEqual(descriptions, []);
+  assert.equal((await send(text)).statusCode, 200);
+  assert.deepEqual(descriptions, [text]);
+});
+
 test("capture endpoint returns the broker response when the service succeeds", async () => {
   const captureCalls = [];
   const app = createApp({
@@ -5411,4 +5458,34 @@ test("native register HTTP reads bind authenticated callers and reject duplicate
     assert.deepEqual(input.prototypeIds, ["prototype:sample"]);
     assert.equal(input.latestOnly, kind !== "closure");
   }
+});
+
+test("Proposal overview rejects shared secrets, other callers and repeated selectors before reading any records", async () => {
+  const caller="governance-operations-console", other="openclaw-telegram-enhanced";
+  const config=createBaseConfig();
+  config.callerAuth.allowedIds=[caller,other];
+  let reads=0;
+  const app=createApp({config,proposalWorkflowService:{async getOverview(){reads++;return {view:"workspace"};}}});
+  const read=(id,secret,suffix="")=>executeRequest(app,{method:"GET",url:"/v1/proposals/overview?view=workspace"+suffix,
+    headers:{"x-oos-caller-id":id,"x-oos-caller-secret":secret}});
+  assert.equal((await read(caller,"test-secret")).statusCode,403);
+  config.callerAuth.callerSecrets={[caller]:"test-console-secret",[other]:"test-other-secret"};
+  assert.equal((await read(other,"test-other-secret")).statusCode,403);
+  assert.equal((await read(caller,"test-console-secret","&view=moves")).statusCode,400);
+  assert.equal(reads,0);
+  assert.equal((await read(caller,"test-console-secret")).statusCode,200);
+  assert.equal(reads,1);
+
+  const projected = await executeRequest(app, {
+    method: "GET",
+    url: "/v1/proposals/overview?view=workspace",
+    headers: {
+      "x-oos-caller-id": caller,
+      "x-oos-caller-secret": "test-console-secret",
+      accept: "application/vnd.mfshaf7.console-source-projection+json; version=1",
+    },
+  });
+  assert.equal(projected.statusCode, 200);
+  assert.deepEqual(projected.body.projection, {view:"workspace"});
+  assert.equal(projected.body.binding.source_owner, "workspace-proposals");
 });

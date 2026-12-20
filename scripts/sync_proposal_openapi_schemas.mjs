@@ -98,8 +98,14 @@ synchronized = upsertOpenApiComponent(synchronized, "ProposalReadSnapshotV1", {
     projection: { $ref: "#/components/schemas/ProposalWorkflowProjectionV1" },
     history: { $ref: "#/components/schemas/ProposalWorkflowHistoryV1" }, created_at:{oneOf:[{type:"string",format:"date-time"},{type:"null"}]} },
 });
+const historyHeader = { in: "header", name: "X-Proposal-History", required: false, schema: {type:"string", enum:["snapshot"]},
+  description: "Bind pages of at most 100 visible events to this caller, record version and activity reading. A fresh first page always checks current activity." };
+const historyPath = structuredClone(spec.paths["/v1/proposals/{proposal_id}/history"]);
+historyPath.get.parameters = [...historyPath.get.parameters.filter(p => p.name !== historyHeader.name), historyHeader];
+historyPath.get.responses["409"] = {description:"History changed. Reopen the record and start from its first page."};
+synchronized = upsertOpenApiPath(synchronized, "/v1/proposals/{proposal_id}/history", historyPath);
 const projectionPath = structuredClone(spec.paths["/v1/proposals/{proposal_id}/projection"]);
-projectionPath.get.parameters = [...projectionPath.get.parameters.filter(p => p.name !== "include_history"),
+projectionPath.get.parameters = [...projectionPath.get.parameters.filter(p => p.name !== "include_history" && p.name !== historyHeader.name), historyHeader,
   { in: "query", name: "include_history", required: false, schema: { type: "boolean", default: false },
     description: "Return the projection and original first history page from one fresh owner record/event scan." }];
 projectionPath.get.responses["200"].content["application/json"].schema = {
@@ -115,16 +121,34 @@ const registerSchema=JSON.parse(readFileSync(path.join(contractRoot,"register-re
 const registerPath=structuredClone(spec.paths["/v1/ideas"]);
 registerPath.get.operationId="readProposalRegister";
 registerPath.get.summary="Read a bounded Proposal register page";
-registerPath.get.description="Search and workflow or ingress filters cover the source backlog through continuation. Each request examines up to 100 source records. The register returns at most 25 summaries with short text excerpts after full-text matching. A count window uses one 100-record page and returns no rows. source_total counts the unfiltered source inventory. Standard register pages verify linked Delivery root status. If linked coverage can change a filtered result or counts, the read returns unavailable. The overview skips that read and detailed Proposal text, retaining source posture and attention facts. Verify the matching journal receipt for persisted repository acknowledgements on rows and whenever it can change counts. Read a selected source snapshot before workflow review.";
+registerPath.get.description="Search and workflow or ingress filters cover the source backlog through continuation. Each request scans up to 100 rows. At a gap between IDs, verify the preceding position before continuing. Ordinary pages return at most 25 summaries with short text excerpts after full-text matching. A count window uses one 100-record page and returns no rows. source_total counts the unfiltered source inventory. Standard register pages verify linked Delivery root status. If linked coverage can change a filtered result or counts, the read returns unavailable. The overview skips that read and detailed Proposal text, retaining source posture and attention facts. Verify the matching journal receipt for persisted repository acknowledgements on rows and whenever it can change counts. Read a selected source snapshot before workflow review.";
 registerPath.get.parameters=[
- {in:"query",name:"query",required:false,description:"Search current idea text, identity, route and repository metadata across the backlog.",schema:{type:"string",maxLength:200,default:""}},
+ {in:"header",name:"X-Proposal-Counts",required:false,description:"Use only on a search continuation after filling the visible page. Return the next counts without any rows. If linked status cannot be verified, broad search results can still be shown without counts.",schema:{type:"string",enum:["only"]}},
+ {in:"query",name:"query",required:false,description:"Search complete proposal text, triage and decision notes, displayed status and source labels, identity, route and repository metadata across the backlog.",schema:{type:"string",maxLength:200,default:""}},
  {in:"query",name:"status",required:false,description:"Read-only workflow posture filter; not a lifecycle mutation.",schema:{...registerSchema.properties.selector.properties.status,type:"string",default:"all"}},
  {in:"query",name:"ingress",required:false,description:"Filter the recorded source kind.",schema:{...registerSchema.properties.selector.properties.ingress,type:"string",default:"all"}},
  {in:"query",name:"cursor",required:false,description:"Continuation for the same view, search and filters. A changed inventory requires refresh.",schema:{type:"string",maxLength:600}},
- {in:"query",name:"view",required:false,description:"overview reads unfiltered attention and handoff metadata. summary returns additive status counts for the search and ingress scope with status set to all. Read each summary continuation before showing a complete count.",schema:{type:"string",enum:["overview","summary"]}},
+ {in:"query",name:"view",required:false,description:"overview reads unfiltered attention and handoff metadata. summary returns additive status counts for the search and ingress scope with status set to all. Read each summary continuation before showing a complete count. search returns up to 100 matches with all-status counts per source window. digest returns lifecycle counts and up to 100 overview records for actions, handoffs, requests and the first two examples.",schema:{type:"string",enum:["overview","summary","digest","search"]}},
 ];
 registerPath.get.responses["200"].content["application/json"]={schema:{$ref:"#/components/schemas/ProposalRegisterV1"},example:registerSchema.example};
 synchronized=upsertOpenApiPath(synchronized,"/v1/proposals/register",addConsoleSourceProjectionMedia(registerPath,"get"));
+
+const overviewSchema=JSON.parse(readFileSync(path.join(contractRoot,"overview-result.schema.json"),"utf8"));
+const overviewPath={get:structuredClone(registerPath.get)};
+overviewPath.get.operationId="readProposalOverview";
+overviewPath.get.summary="Read Console Proposal totals or one matching page";
+overviewPath.get.description="Dedicated Console caller only. Start with workspace. Send its revision for moves, handoffs and attachments. Requests use a status-bound cursor. A conflict requires a fresh read.";
+overviewPath.get.parameters=Object.entries({
+  view:{enum:["workspace","moves","requests","handoffs","attachments"]},
+  revision:{format:"uuid"},limit:{pattern:"^([1-9][0-9]?|100)$"},offset:{pattern:"^(0|[1-9][0-9]{0,8})$"},
+  query:{maxLength:512},labels:{description:"Comma-separated matching move states."},
+  home:{maxLength:256},journal:{description:"Lifecycle journal revision, if present."},target:{enum:["delivery","prototype"]},
+  cursor:{maxLength:128},status:{enum:["attention","all","confirmation","resolved","repository"]},
+  ids:{description:"Up to 50 comma-separated custody request IDs."}
+}).map(([name,schema])=>({in:"query",name,required:name==="view",schema:{type:"string",...schema}}));
+overviewPath.get.responses["200"].content["application/json"]={schema:{$ref:"#/components/schemas/ProposalOverviewV1"},example:overviewSchema.example};
+overviewPath.get.responses["409"]={description:"Proposal or journal changed. Refresh the overview."};
+synchronized=upsertOpenApiPath(synchronized,"/v1/proposals/overview",addConsoleSourceProjectionMedia(overviewPath,"get"));
 
 if (process.argv.includes("--check")) {
   if (synchronized !== original) {

@@ -18,7 +18,7 @@ function proposalSnapshot(projection, expectedProposalId) {
   if (projection.proposal_id !== expectedProposalId || projection.projection_state !== "current" || projection.status !== "accepted" || projection.route?.target !== "prototype" || projection.handoff?.state !== "ready" || !projection.handoff.packet_ref) {
     throw proposalTargetError("proposal_not_ready", "Proposal must be current, accepted, routed to Prototype, and have a ready handoff.");
   }
-  if (gate !== "resolved") throw proposalTargetError("repository_gate_unresolved", "Repository custody must be resolved before Prototype target application.");
+  if (gate !== "resolved" || projection.repository_resolution_history_pending === true) throw proposalTargetError("repository_gate_unresolved", "Repository custody must be resolved before Prototype target application.");
   const handoffPacketDigest = proposalTargetDigest({ proposal_id: projection.proposal_id, record_ref: projection.record_ref, record_version: projection.record_version, route: projection.route, handoff: projection.handoff });
   return { proposal_id: projection.proposal_id, record_ref: projection.record_ref, record_version: projection.record_version, handoff_packet_ref: projection.handoff.packet_ref, handoff_packet_digest: handoffPacketDigest, route: structuredClone(projection.route) };
 }
@@ -194,5 +194,33 @@ export function createProposalTargetService({ store, sourceClient, proposalWorkf
     });
   }
 
-  return { prepare, submit, advance, async project(applicationId, { callerId }) { const record = await store.get(applicationId); assertCaller(record, callerId); return publicResult(record); } };
+  async function project(applicationId, { callerId, checkProposal = false }) {
+    if (!checkProposal) {
+      const record = await store.get(applicationId);
+      assertCaller(record, callerId);
+      return publicResult(record);
+    }
+    if (callerId !== "governance-operations-console") {
+      throw proposalTargetError("forbidden", "This caller cannot check Proposal availability.", 403);
+    }
+    const id = /^proposal-prototype-application:proposal-([1-9][0-9]*):\1$/.exec(applicationId)?.[1];
+    if (!id) throw proposalTargetError("command_invalid", "Select a Console Proposal handoff.", 400);
+    const proposalId = "idea-" + id;
+    const records = await store.forProposal(proposalId);
+    if (records.length) {
+      const record = records.length === 1 && records[0].evaluation.application_id === applicationId ? records[0] : null;
+      assertCaller(record, callerId);
+      return publicResult(record);
+    }
+    const projection = await proposalWorkflowService.getProjection({
+      callerId, proposalId, correlationId: "proposal-target-check:" + proposalId,
+    });
+    const { record_ref, record_version, handoff_packet_ref } = proposalSnapshot(projection, proposalId);
+    return {
+      schema_version: 1, workflow_id: "proposal-target-application", status: "not-started",
+      application_id: applicationId, proposal_id: proposalId, record_ref, record_version, handoff_packet_ref,
+    };
+  }
+
+  return { prepare, submit, advance, project };
 }
