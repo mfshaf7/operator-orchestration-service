@@ -38042,7 +38042,7 @@
           "Ideas"
         ],
         "summary": "Read a bounded Proposal register page",
-        "description": "Search and workflow or ingress filters cover the source backlog through continuation. Each request scans up to 100 rows. At a gap between IDs, verify the preceding position before continuing. Ordinary pages return at most 25 summaries with short text excerpts after full-text matching. A count window uses one 100-record page and returns no rows. source_total counts the unfiltered source inventory. Standard register pages verify linked Delivery root status. If linked coverage can change a filtered result or counts, the read returns unavailable. The overview skips that read and detailed Proposal text, retaining source posture and attention facts. Verify the matching journal receipt for persisted repository acknowledgements on rows and whenever it can change counts. Read a selected source snapshot before workflow review.",
+        "description": "Search and workflow or ingress filters cover the source backlog through continuation. Each request scans up to 100 rows. At a gap between IDs, verify the preceding position before continuing. By default pages return at most 25 summaries with short text excerpts after full-text matching. A count window uses one 100-record page and returns no rows. source_total counts the unfiltered source inventory. Standard register pages verify linked Delivery root status. If linked coverage can change a filtered result or counts, the read returns unavailable. The overview skips that read and detailed Proposal text, retaining source posture and attention facts. Verify the matching journal receipt for persisted repository acknowledgements on rows and whenever it can change counts. Read a selected source snapshot before workflow review.",
         "operationId": "readProposalRegister",
         "security": [
           {
@@ -38052,14 +38052,29 @@
         ],
         "parameters": [
           {
-            "in": "header",
-            "name": "X-Proposal-Counts",
+            "in": "query",
+            "name": "first",
             "required": false,
-            "description": "Use only on a search continuation after filling the visible page. Return the next counts without any rows. If linked status cannot be verified, broad search results can still be shown without counts.",
+            "description": "First unfiltered page size. Omit on cursor, search, filter and view requests. Use next_cursor for the next row page.",
             "schema": {
               "type": "string",
               "enum": [
-                "only"
+                "25",
+                "50",
+                "100"
+              ]
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Proposal-Counts",
+            "required": false,
+            "description": "With first, include counts for up to 100 proposals in the same read. Follow counts_next_cursor with view=summary until complete. On a search continuation, only omits rows. Unverifiable totals are unavailable.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "only",
+                "include"
               ]
             }
           },
@@ -38067,7 +38082,7 @@
             "in": "query",
             "name": "query",
             "required": false,
-            "description": "Search complete proposal text, triage and decision notes, displayed status and source labels, identity, route and repository metadata across the backlog.",
+            "description": "Send up to 200 UTF-16 units of original search text. Search complete proposal text, triage and decision notes, displayed status and source labels, identity, route and repository metadata across the backlog.",
             "schema": {
               "type": "string",
               "maxLength": 200,
@@ -106009,16 +106024,28 @@
                 "required": [
                   "counts_unavailable"
                 ]
+              },
+              {
+                "required": [
+                  "first_size"
+                ]
               }
             ]
-          }
+          },
+          "required": [
+            "counts_next_cursor"
+          ]
         },
         "then": {
           "properties": {
             "records": {
               "maxItems": 25
             }
-          }
+          },
+          "required": [
+            "counts",
+            "first_size"
+          ]
         },
         "not": {
           "required": [
@@ -106060,7 +106087,8 @@
             "properties": {
               "query": {
                 "type": "string",
-                "maxLength": 200
+                "description": "Trimmed, lowercased search text. Each input unit can produce up to two Unicode code points.",
+                "maxLength": 400
               },
               "status": {
                 "enum": [
@@ -106272,6 +106300,27 @@
           "counts_unavailable": {
             "const": true,
             "description": "A linked source prevents confirming totals. Show only certain text matches. Do not infer totals from these rows."
+          },
+          "counts_next_cursor": {
+            "description": "First unfiltered page only. Continue counts with view=summary. The independent next_cursor advances visible rows.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "maxLength": 600,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            ]
+          },
+          "first_size": {
+            "description": "Requested unfiltered first page size. Returned even on a row-only refresh.",
+            "enum": [
+              25,
+              50,
+              100
+            ]
           }
         },
         "example": {

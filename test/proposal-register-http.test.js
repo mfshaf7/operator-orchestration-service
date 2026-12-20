@@ -58,3 +58,53 @@ test("a count window returns no rows and needs a single native collection call",
   assert.equal(response.body.projection.counts.captured,31);
   assert.equal(response.body.projection.next_cursor,null);
 });
+
+test("A valid search remains valid when lowercasing expands its returned selector", async () => {
+  const h = fixture();
+  const query = "İ".repeat(200);
+  for (const mode of ["search", "summary"]) {
+    const path = "/v1/proposals/register?view=" + mode + "&query=";
+    const response = await invoke(h.app, path + encodeURIComponent(query));
+    assert.equal(response.status, 200);
+    assert.equal(response.body.projection.selector.query, "i\u0307".repeat(200));
+    assert.equal(response.body.projection.counts.captured, 0);
+    assert.deepEqual(response.body.projection.records, []);
+    const reads = h.reads.length;
+    for (const oversized of [query + "a", "🌱".repeat(100) + "a"]) {
+      assert.equal((await invoke(h.app, path + encodeURIComponent(oversized))).status, 400);
+    }
+    assert.equal(h.reads.length, reads);
+  }
+});
+
+test("first rows include exact totals, idle checks validate just the visible page and explicit refresh restores totals",async()=>{
+  const h=fixture();
+  const request=async(first,mode,version="check")=>{
+    const headers={accept:media,"x-oos-caller-id":caller,"x-oos-caller-secret":"test-secret","x-proposal-version":version};
+    if (mode) headers["x-proposal-counts"]=mode;
+    const req=Object.assign(Readable.from([]),{method:"GET",url:"/v1/proposals/register?first="+first,headers});
+    const meta=new Headers();
+    let status,output="";
+    await h.app(req,{setHeader(k,v){meta.set(k,v);},writeHead(code){status=code;},end(v){output+=v??"";}});
+    return {status,tag:meta.get("X-Proposal-Version"),page:output && JSON.parse(output).projection};
+  };
+  for (const size of [25,50,100]) {
+    const open=await request(size,"include");
+    assert.equal(open.status,200);
+    assert.equal(open.page.records.length,Math.min(31,size));
+    assert.equal(open.page.counts.captured,31);
+    assert.equal(open.page.counts_next_cursor,null);
+    assert.match(open.tag,/^sha256:[0-9a-f]{64}$/);
+    const same=await request(size,null,open.tag);
+    assert.equal(same.status,204);
+    assert.equal(same.page,"");
+    const explicit=await request(size,"include",open.tag);
+    assert.equal(explicit.page.counts.captured,31);
+    assert.deepEqual(h.reads.splice(0).map(r=>r.limit),[100,size,100]);
+  }
+  for(const query of ["12","25&first=50","25&query=q","25&cursor=abc","25&view=search"]) {
+    assert.equal((await request(query,"include")).status,400);
+  }
+  assert.equal((await request("25","only")).status,400);
+  assert.deepEqual(h.reads,[]);
+});

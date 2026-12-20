@@ -46,7 +46,10 @@ function cursorOf(cursor, selector) {
   if (typeof cursor !== "string" || cursor.length > 600 || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw invalid();
   let value;
   try { value = JSON.parse(Buffer.from(cursor, "base64url").toString()); } catch { throw invalid(); }
-  if (!value || Object.keys(value).sort().join() !== "anchor,index,page,selector,sparse,total" || value.selector !== binding(selector) ||
+  const stamped = value?.revision !== undefined;
+  if (stamped && (selector.view !== "summary" || typeof value.revision !== "string" || !/^[a-f0-9]{64}$/.test(value.revision))) throw invalid();
+  const keys = stamped ? "anchor,index,page,revision,selector,sparse,total" : "anchor,index,page,selector,sparse,total";
+  if (!value || Object.keys(value).sort().join() !== keys || value.selector !== binding(selector) ||
       typeof value.sparse !== "boolean" || !Number.isSafeInteger(value.page) || value.page < 1 || value.page > 10000000 || !Number.isSafeInteger(value.index) || value.index < 0 || value.index >= PAGE_SIZE ||
       !Number.isSafeInteger(value.total) || value.total < 0 || (value.anchor !== null && !/^idea-[1-9][0-9]*$/.test(value.anchor)) || (value.index > 0 && !value.anchor)) throw invalid();
   return value;
@@ -100,10 +103,17 @@ function searchSelection(selector) {
 // Summary reads do not expand Delivery children or grant mutation authority.
 // Only a persisted repository acknowledgement requires a journal check.
 export function createProposalRegisterReader({ openProjectClient, projectRecord, ingressOf }) {
-  return async function readRegister({ cursor = null, view = null, callerId = null, countsOnly = false, ...input } = {}) {
+  return async function readRegister({ cursor = null, view = null, callerId = null, countsOnly = false, first = null, includeCounts = false, ...input } = {}) {
     const selector = selectorOf(input);
+    // Only the initial unfiltered register has two independent positions.
+    // Later row pages and total windows retain their original caller-bound cursors.
+    const opening = first !== null;
+    if (opening && (!["25","50","100"].includes(first) || cursor !== null || view !== null ||
+        selector.query || selector.status !== "all" || selector.ingress !== "all") ||
+        includeCounts && !opening) throw invalid();
+    const rowLimit = opening ? Number(first) : PAGE_SIZE;
     const digest = view === "digest";
-    const combined = view === "search";
+    const combined = view === "search" || includeCounts;
     if (countsOnly && (!combined || !cursor)) throw invalid();
     let countsUnavailable = false;
     const overview = view === "overview" || digest;
@@ -120,7 +130,7 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
     const bulk = digest || combined;
     const lifecycle = digest ? { captured:0, triaged:0, accepted:0, rejected:0, implemented:0, parked:0 } : null;
     const counts = summary || combined ? Object.fromEntries(RECORD_STATUSES.map(status => [status, 0])) : null;
-    let { page, index, total, anchor } = position;
+    let { page, index, total, anchor, revision } = position;
     // Cursors keep the original 25-row unit across mixed revisions. Count
     // windows always start at rows 0, 100, 200, ... and return no records.
     if (cursor && !anchor) throw changed();
@@ -129,11 +139,14 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
     // 100 rows. Read it once. Dense pages retain the smaller first read.
     const wide = summary || bulk || position.sparse;
     if (position.sparse && (summary || overview || combined || index || (page - 1) % SCAN_PAGES)) throw invalid();
-    const sourceLimit = wide ? SUMMARY_SIZE : PAGE_SIZE;
+    const sourceLimit = wide ? SUMMARY_SIZE : rowLimit;
     let pendingConfirmation = false;
+    let nextRows = null;
     const result = next_cursor => ({
+      ...(opening ? { first_size: rowLimit } : {}),
+      ...(includeCounts && !countsUnavailable ? { counts_next_cursor: next_cursor } : {}),
       schema_version: 1, workflow_id: "proposal-register", selector, records,
-      source_total: total, next_cursor, ...(countsUnavailable ? { counts_unavailable: true } : counts ? { counts } : {}),
+      source_total: total, next_cursor: includeCounts ? nextRows : next_cursor, ...(countsUnavailable ? { counts_unavailable: true } : counts ? { counts } : {}),
       ...(lifecycle ? { lifecycle } : {}),
       ...(pendingConfirmation ? { recheck_required: true } : {}),
     });
@@ -146,6 +159,16 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
       }
       if (total !== null && total !== source.total || (index > 0 && source.items[index - 1]?.ideaId !== anchor)) throw changed();
       total = source.total;
+      // A status or linked Delivery edit can leave both the total and the
+      // boundary unchanged. Only multi-window openings need a second check.
+      if (includeCounts && total > SUMMARY_SIZE && openProjectClient.probeIntakeSources) {
+        try {
+          revision = binding(await openProjectClient.probeIntakeSources());
+        } catch (error) {
+          if (!(error?.statusCode >= 500)) throw error;
+          countsUnavailable = true;
+        }
+      }
       const ids = source.items.map(row => row.ideaId);
       if (new Set(ids).size !== ids.length || ids.some(id => !/^idea-[1-9][0-9]*$/.test(id))) throw changed();
       // OpenProject sorts by descending ID. A stable total alone misses a
@@ -169,8 +192,11 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
       // outcome on actual rows so the Hub can still show the separate fact.
       const projectedLinks = new Map();
       const candidates = [];
-      for (const row of source.items.slice(index)) {
-        if (overview || !row.deliveryRef || !inScope(row) || (summary && row.status === "implemented")) continue;
+      // Rows beyond the requested page only need evidence that can affect a count.
+      const onlyTally = i => summary || (includeCounts && i >= rowLimit);
+      for (let i = index; i < source.items.length; i++) {
+        const row = source.items[i];
+        if (overview || !row.deliveryRef || !inScope(row) || (onlyTally(i) && row.status === "implemented")) continue;
         if (selector.query) {
           // A name or note that misses every possible linked outcome needs
           // no Delivery read. Use the same projection for the final decision.
@@ -199,7 +225,17 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
       for (; index < source.items.length; index++) {
         const row = source.items[index];
         if (!inScope(row)) continue;
-        const projected = projectedLinks.get(row) ?? await projectRecord(row, { summary }), observedAt = new Date().toISOString();
+        let projected;
+        try {
+          projected = projectedLinks.get(row) ?? await projectRecord(row, { summary: onlyTally(index) });
+        } catch (error) {
+          // An unavailable off-page confirmation must not lose the verified page.
+          // Authorization failures always invalidate the entire response.
+          if (!includeCounts || index < rowLimit || !(error?.statusCode >= 500)) throw error;
+          countsUnavailable = true;
+          continue;
+        }
+        const observedAt = new Date().toISOString();
         const projection = overview ? { ...projected, body: null, decision_notes: null, triage_summary: null,
           source: { ...projected.source, context_ref: {}, native_ref: {} } } : projected;
         if (projection.repository_resolution_history_pending) pendingConfirmation = true;
@@ -232,7 +268,7 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
         if (!matchesSelection) continue;
         if (counts) {
           counts[status]++;
-          if (!combined || countsOnly || !selected(status)) continue;
+          if (!combined || countsOnly || !selected(status) || includeCounts && index >= rowLimit) continue;
         }
         if (lifecycle) {
           if (!Object.hasOwn(lifecycle, projection.status) || projection.projection_state !== "current")
@@ -248,16 +284,23 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
         }
         records.push({ creationKnown:typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)), createdAt: row.createdAt ?? projection.updated_at, projection: overview ? projection : registerProjection(projection), ...(deliveryLink ? { deliveryLink } : {}), summaryOnly: true,
           history: { schema_version: 1, proposal_id: projection.proposal_id, record_version: projection.record_version, events: [], next_cursor: null } });
-        if (!bulk && records.length === PAGE_SIZE) {
+        if ((!bulk || includeCounts) && records.length === rowLimit) {
           const nextIndex = index + 1, more = (page - 1) * PAGE_SIZE + nextIndex < total;
-          return result(more ? encodeCursor({ page: page + Math.floor(nextIndex / PAGE_SIZE), index: nextIndex % PAGE_SIZE, total, sparse: false,
-            anchor: row.ideaId }, cursorScope) : null);
+          nextRows = more ? encodeCursor({ page: page + Math.floor(nextIndex / PAGE_SIZE), index: nextIndex % PAGE_SIZE, total, sparse: false,
+            anchor: row.ideaId }, cursorScope) : null;
+          if (!includeCounts) return result(nextRows);
         }
       }
+      if (opening && !includeCounts) return result(null);
       page += wide ? SCAN_PAGES : 1; index = 0; anchor = ids.at(-1);
-      if ((page - 1) * PAGE_SIZE >= total) return result(null);
+      if ((page - 1) * PAGE_SIZE >= total) {
+        if (revision && (!openProjectClient.probeIntakeSources ||
+            binding(await openProjectClient.probeIntakeSources()) !== revision)) throw changed();
+        return result(null);
+      }
     }
     const sparse = !bulk && !summary && !overview && !records.length && (page - 1) % SCAN_PAGES === 0;
-    return result(encodeCursor({ page, index: 0, total, anchor, sparse }, cursorScope));
+    const continuation = includeCounts ? { ...cursorScope, view:"summary" } : cursorScope;
+    return result(encodeCursor({ page, index: 0, total, anchor, sparse, revision }, continuation));
   };
 }

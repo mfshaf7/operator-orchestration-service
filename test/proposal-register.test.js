@@ -332,3 +332,91 @@ test("a missing linked status leaves a certain text match visible without invent
   assert.equal(result.counts,undefined);
   await assert.rejects(h.read({view:"search",query:"useful",status:"done"}),{code:"proposal_register_status_unavailable"});
 });
+
+test("opening any page size counts a single source window, with separate row and count continuations", async () => {
+  for (const first of ["25","50","100"]) for (const n of [0, 25, 48, 100, 103, 201]) {
+    const h = fixture(n);
+    if (n) Object.assign(h.rows.at(-1), {status:"accepted",deliveryRef:"openproject://work_packages/901"});
+    const open = await h.read({first, includeCounts:true, callerId:"alice"});
+    assert.equal(h.calls.filter(([kind]) => kind==="list").length, 1);
+    assert.equal(open.records.length, Math.min(n, Number(first)));
+    assert.equal(Boolean(open.next_cursor), n > Number(first));
+    assert.equal(Boolean(open.counts_next_cursor), n > 100);
+    assert.equal(open.counts.captured, Math.min(n,100) - Number(n>0 && n<=100));
+    assert.equal(open.counts.retired, Number(n>0 && n<=100));
+    const check = await h.read({first, callerId:"alice"});
+    assert.equal(check.counts, undefined);
+    assert.equal(check.next_cursor,open.next_cursor);
+    const ids = page => page.records.map(row=>row.projection.proposal_id);
+    assert.deepEqual(ids(open),ids(check));
+    let cursor=open.next_cursor;
+    const seen=ids(open);
+    while(cursor){
+      const page=await h.read({cursor,callerId:"alice"});
+      seen.push(...ids(page));
+      cursor=page.next_cursor;
+    }
+    assert.deepEqual(seen,h.rows.map(item=>item.ideaId));
+    let sum = open.counts.captured + open.counts.retired;
+    cursor=open.counts_next_cursor;
+    if (cursor) {
+      await assert.rejects(h.read({cursor,callerId:"alice"}),{code:"proposal_register_query_invalid"});
+      await assert.rejects(h.read({cursor,callerId:"bob",view:"summary"}),{code:"proposal_register_query_invalid"});
+    }
+    while(cursor) {
+      const tally=await h.read({view:"summary",cursor,callerId:"alice"});
+      assert.equal(tally.records.length,0);
+      sum+=tally.counts.captured+tally.counts.retired;
+      cursor=tally.next_cursor;
+    }
+    assert.equal(sum,n);
+  }
+});
+
+test("opening validates its scope, and missing off-page evidence never invents a total or hides valid rows", async () => {
+  const h=fixture(48);
+  for (const opt of [{first:"26"},{first:""},{first:"1000"},{first:"25",query:"q"},{first:"50",view:"search"},
+    {first:"25",status:"review"},{first:"25",ingress:"api"},{first:"25",cursor:"abc"}, {includeCounts:true}]) {
+    await assert.rejects(h.read(opt),{code:"proposal_register_query_invalid"});
+  }
+  assert.deepEqual(h.calls,[]);
+  Object.assign(h.rows[40],{status:"accepted",deliveryRef:"openproject://work_packages/222"});
+  h.client.listPrototypeDeliveryApplicationTargets=async()=>[];
+  const page=await h.read({first:"25",includeCounts:true});
+  assert.equal(page.records.length,25);
+  assert.equal(page.counts,undefined);
+  assert.equal(page.counts_unavailable,true);
+  assert.equal(page.counts_next_cursor,undefined);
+  h.client.listPrototypeDeliveryApplicationTargets=async()=>{throw Object.assign(Error("denied"),{statusCode:403});};
+  await assert.rejects(h.read({first:"25",includeCounts:true}),{statusCode:403});
+});
+
+test("opening totals reject edits across windows even when IDs and record count stay the same", async () => {
+  for (const project of ["proposals", "delivery"]) {
+    const h = fixture(201);
+    const stamp = { proposals: 1, delivery: 1 };
+    let probes = 0;
+    h.client.probeIntakeSources = async () => { probes++; return stamp; };
+    const start = await h.read({ first:"25", includeCounts:true });
+    const mid = await h.read({ view:"summary", cursor:start.counts_next_cursor });
+    await h.read({ cursor:start.next_cursor });
+    assert.equal(probes, 1);
+    stamp[project]++;
+    await assert.rejects(h.read({ view:"summary", cursor:mid.next_cursor }), {code:"proposal_register_changed"});
+    assert.equal(probes, 2);
+  }
+});
+
+test("opening counts need no probe for one window and respect unavailable or denied checks", async () => {
+  const h = fixture(101);
+  let statusCode = 503;
+  h.client.probeIntakeSources = async () => { throw Object.assign(new Error("probe unavailable"), { statusCode }); };
+  const open = await h.read({first:"25", includeCounts:true});
+  assert.equal(open.records.length,25);
+  assert.equal(open.counts_unavailable,true);
+  assert.equal(open.counts_next_cursor,undefined);
+  statusCode = 403;
+  await assert.rejects(h.read({first:"25",includeCounts:true}),{statusCode:403});
+  h.rows.pop();
+  assert.equal((await h.read({first:"25",includeCounts:true})).counts.captured,100);
+});

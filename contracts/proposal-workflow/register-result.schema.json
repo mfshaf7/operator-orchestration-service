@@ -35,7 +35,8 @@
       "properties": {
         "query": {
           "type": "string",
-          "maxLength": 200
+          "description": "Trimmed, lowercased search text. Each input unit can produce up to two Unicode code points.",
+          "maxLength": 400
         },
         "status": {
           "enum": [
@@ -247,6 +248,27 @@
     "counts_unavailable": {
       "const": true,
       "description": "A linked source prevents confirming totals. Show only certain text matches. Do not infer totals from these rows."
+    },
+    "counts_next_cursor": {
+      "description": "First unfiltered page only. Continue counts with view=summary. The independent next_cursor advances visible rows.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "maxLength": 600,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      ]
+    },
+    "first_size": {
+      "description": "Requested unfiltered first page size. Returned even on a row-only refresh.",
+      "enum": [
+        25,
+        50,
+        100
+      ]
     }
   },
   "example": {
@@ -280,6 +302,11 @@
               "required": [
                 "counts_unavailable"
               ]
+            },
+            {
+              "required": [
+                "first_size"
+              ]
             }
           ]
         }
@@ -297,6 +324,19 @@
         "required": [
           "counts",
           "counts_unavailable"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "counts_next_cursor"
+        ]
+      },
+      "then": {
+        "required": [
+          "counts",
+          "first_size"
         ]
       }
     }
