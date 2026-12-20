@@ -95,6 +95,12 @@ first. Discard stale continuations by returning to the first page.
 
 ## Local Verification
 
+The OpenProject client change is read-only. The new listIdeaChanges method
+uses GET on the existing project work package collection. Its test verifies
+the project, idea type, ordering and page metadata. It introduces no form
+submission, writable field or allowedValues change. The handoff checks guard
+the existing target operation. No live mutation test is claimed here.
+
 The Proposal service suite exercises masked access, scoped absence,
 alternate identifiers, replay, stale pages, delayed confirmation and recovery.
 A controlled check of 10,000 descending IDs found the final matching proposal
