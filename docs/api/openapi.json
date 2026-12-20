@@ -1961,6 +1961,18 @@
             }
           },
           {
+            "in": "header",
+            "name": "X-Proposal-History",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "snapshot"
+              ]
+            },
+            "description": "Bind pages of at most 100 visible events to this caller, record version and activity reading. A fresh first page always checks current activity."
+          },
+          {
             "in": "query",
             "name": "include_history",
             "required": false,
@@ -2375,6 +2387,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-Proposal-History",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "snapshot"
+              ]
+            },
+            "description": "Bind pages of at most 100 visible events to this caller, record version and activity reading. A fresh first page always checks current activity."
           }
         ],
         "responses": {
@@ -2432,6 +2456,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "History changed. Reopen the record and start from its first page."
           },
           "503": {
             "$ref": "#/components/responses/ServiceNotConfiguredError"
@@ -20718,6 +20745,18 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "in": "query",
+            "name": "check",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "proposal"
+              ]
+            },
+            "description": "The Console can confirm a ready Proposal has no existing application. A missing or hidden record never authorizes a start."
           }
         ],
         "responses": {
@@ -20726,7 +20765,59 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProposalTargetResult"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProposalTargetResult"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "schema_version",
+                        "workflow_id",
+                        "application_id",
+                        "status",
+                        "proposal_id",
+                        "record_ref",
+                        "record_version",
+                        "handoff_packet_ref"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "schema_version": {
+                          "type": "integer",
+                          "const": 1
+                        },
+                        "workflow_id": {
+                          "type": "string",
+                          "const": "proposal-target-application"
+                        },
+                        "application_id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "not-started"
+                        },
+                        "proposal_id": {
+                          "type": "string",
+                          "pattern": "^idea-[1-9][0-9]*$"
+                        },
+                        "record_ref": {
+                          "type": "string",
+                          "pattern": "^openproject://work_packages/[1-9][0-9]*$"
+                        },
+                        "record_version": {
+                          "type": "string",
+                          "pattern": "^version-[1-9][0-9]*$"
+                        },
+                        "handoff_packet_ref": {
+                          "type": "string",
+                          "pattern": "^(proposal-packet:[1-9][0-9]*|proposal-handoff:idea-[1-9][0-9]*:version-[1-9][0-9]*)$"
+                        }
+                      }
+                    }
+                  ]
                 },
                 "example": {
                   "schema_version": 1,
@@ -37951,7 +38042,7 @@
           "Ideas"
         ],
         "summary": "Read a bounded Proposal register page",
-        "description": "Search and workflow or ingress filters cover the source backlog through continuation. Each request examines up to 100 source records. The register returns at most 25 summaries with short text excerpts after full-text matching. A count window uses one 100-record page and returns no rows. source_total counts the unfiltered source inventory. Standard register pages verify linked Delivery root status. If linked coverage can change a filtered result or counts, the read returns unavailable. The overview skips that read and detailed Proposal text, retaining source posture and attention facts. Verify the matching journal receipt for persisted repository acknowledgements on rows and whenever it can change counts. Read a selected source snapshot before workflow review.",
+        "description": "Search and workflow or ingress filters cover the source backlog through continuation. Each request scans up to 100 rows. At a gap between IDs, verify the preceding position before continuing. Ordinary pages return at most 25 summaries with short text excerpts after full-text matching. A count window uses one 100-record page and returns no rows. source_total counts the unfiltered source inventory. Standard register pages verify linked Delivery root status. If linked coverage can change a filtered result or counts, the read returns unavailable. The overview skips that read and detailed Proposal text, retaining source posture and attention facts. Verify the matching journal receipt for persisted repository acknowledgements on rows and whenever it can change counts. Read a selected source snapshot before workflow review.",
         "operationId": "readProposalRegister",
         "security": [
           {
@@ -37961,10 +38052,22 @@
         ],
         "parameters": [
           {
+            "in": "header",
+            "name": "X-Proposal-Counts",
+            "required": false,
+            "description": "Use only on a search continuation after filling the visible page. Return the next counts without any rows. If linked status cannot be verified, broad search results can still be shown without counts.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "only"
+              ]
+            }
+          },
+          {
             "in": "query",
             "name": "query",
             "required": false,
-            "description": "Search current idea text, identity, route and repository metadata across the backlog.",
+            "description": "Search complete proposal text, triage and decision notes, displayed status and source labels, identity, route and repository metadata across the backlog.",
             "schema": {
               "type": "string",
               "maxLength": 200,
@@ -38026,12 +38129,14 @@
             "in": "query",
             "name": "view",
             "required": false,
-            "description": "overview reads unfiltered attention and handoff metadata. summary returns additive status counts for the search and ingress scope with status set to all. Read each summary continuation before showing a complete count.",
+            "description": "overview reads unfiltered attention and handoff metadata. summary returns additive status counts for the search and ingress scope with status set to all. Read each summary continuation before showing a complete count. search returns up to 100 matches with all-status counts per source window. digest returns lifecycle counts and up to 100 overview records for actions, handoffs, requests and the first two examples.",
             "schema": {
               "type": "string",
               "enum": [
                 "overview",
-                "summary"
+                "summary",
+                "digest",
+                "search"
               ]
             }
           }
@@ -44033,6 +44138,226 @@
           }
         }
       }
+    },
+    "/v1/proposals/overview": {
+      "get": {
+        "tags": [
+          "Ideas"
+        ],
+        "summary": "Read Console Proposal totals or one matching page",
+        "description": "Dedicated Console caller only. Start with workspace. Send its revision for moves, handoffs and attachments. Requests use a status-bound cursor. A conflict requires a fresh read.",
+        "operationId": "readProposalOverview",
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "workspace",
+                "moves",
+                "requests",
+                "handoffs",
+                "attachments"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9][0-9]?|100)$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,8})$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          {
+            "in": "query",
+            "name": "labels",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated matching move states."
+            }
+          },
+          {
+            "in": "query",
+            "name": "home",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Lifecycle journal revision, if present."
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "delivery",
+                "prototype"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "attention",
+                "all",
+                "confirmation",
+                "resolved",
+                "repository"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Up to 50 comma-separated custody request IDs."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded broker list projection for ideas.",
+            "content": {
+              "application/vnd.mfshaf7.console-source-projection+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleSourceProjectionV1"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOverviewV1"
+                },
+                "example": {
+                  "schema_version": 1,
+                  "view": "workspace",
+                  "revision": "988dcd95-bc4d-4c37-bb09-5d6567b93ba1",
+                  "total": 0,
+                  "examples": [],
+                  "counts": {
+                    "confirmation": 0,
+                    "repository": 0,
+                    "review": 0
+                  },
+                  "handoffs": {
+                    "delivery": 0,
+                    "prototype": 0
+                  },
+                  "lifecycle": {
+                    "captured": 0,
+                    "triaged": 0,
+                    "accepted": 0,
+                    "rejected": 0,
+                    "implemented": 0,
+                    "parked": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "406": {
+            "description": "The requested Console source projection version is not supported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "message",
+                    "details"
+                  ],
+                  "properties": {
+                    "error": {
+                      "const": "source_projection_version_not_acceptable"
+                    },
+                    "message": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "details": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Proposal or journal changed. Refresh the overview."
+          }
+        },
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "openclaw-telegram-enhanced",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "idea-workflow"
+      }
     }
   },
   "components": {
@@ -49206,10 +49531,16 @@
             }
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Use 1 to 120 Unicode characters after trimming surrounding whitespace. Put additional details in body.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "x-trimmed-max-length": 120
           },
           "body": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096,
+            "description": "Describe the idea in up to 4,096 Unicode characters."
           }
         },
         "additionalProperties": false,
@@ -105661,6 +105992,40 @@
         }
       },
       "ProposalRegisterV1": {
+        "if": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "lifecycle"
+                ]
+              },
+              {
+                "required": [
+                  "counts"
+                ]
+              },
+              {
+                "required": [
+                  "counts_unavailable"
+                ]
+              }
+            ]
+          }
+        },
+        "then": {
+          "properties": {
+            "records": {
+              "maxItems": 25
+            }
+          }
+        },
+        "not": {
+          "required": [
+            "counts",
+            "counts_unavailable"
+          ]
+        },
         "title": "Bounded Proposal Register V1",
         "description": "Read-only collection metadata. summaryOnly means details and history are not loaded, not that history is empty. Read the selected canonical snapshot before workflow review.",
         "type": "object",
@@ -105679,6 +106044,10 @@
           },
           "workflow_id": {
             "const": "proposal-register"
+          },
+          "recheck_required": {
+            "const": true,
+            "description": "Outstanding repository confirmation requires a full read on the next refresh, including when this page has no matches."
           },
           "selector": {
             "type": "object",
@@ -105722,7 +106091,7 @@
           },
           "records": {
             "type": "array",
-            "maxItems": 25,
+            "maxItems": 100,
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -105854,6 +106223,55 @@
                 "minimum": 0
               }
             }
+          },
+          "lifecycle": {
+            "description": "Underlying Proposal lifecycle counts for this overview window, including records omitted from the action and outcome lists.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "captured",
+              "triaged",
+              "accepted",
+              "rejected",
+              "implemented",
+              "parked"
+            ],
+            "properties": {
+              "captured": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "triaged": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "accepted": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "rejected": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "implemented": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "parked": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          },
+          "counts_unavailable": {
+            "const": true,
+            "description": "A linked source prevents confirming totals. Show only certain text matches. Do not infer totals from these rows."
           }
         },
         "example": {
@@ -110056,6 +110474,538 @@
             }
           }
         }
+      },
+      "ProposalOverviewV1": {
+        "title": "Proposal overview and pages V1",
+        "description": "Derived Console counts and bounded details under the current source permission. No command authority.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "view": {
+                "const": "workspace"
+              },
+              "revision": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "confirmation": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "repository": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "review": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "confirmation",
+                  "repository",
+                  "review"
+                ]
+              },
+              "handoffs": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "delivery": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "prototype": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "delivery",
+                  "prototype"
+                ]
+              },
+              "lifecycle": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "captured": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "triaged": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "accepted": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "rejected": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "implemented": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "parked": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "captured",
+                  "triaged",
+                  "accepted",
+                  "rejected",
+                  "implemented",
+                  "parked"
+                ]
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "examples": {
+                "type": "array",
+                "maxItems": 2,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "proposal_id": {
+                      "type": "string",
+                      "pattern": "^idea-[1-9][0-9]*$"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "proposal_id",
+                    "title"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "schema_version",
+              "view",
+              "revision",
+              "counts",
+              "handoffs",
+              "lifecycle",
+              "total",
+              "examples"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "view": {
+                "const": "moves"
+              },
+              "revision": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "confirmation": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "repository": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "review": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "confirmation",
+                  "repository",
+                  "review"
+                ]
+              },
+              "rows": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^idea-[1-9][0-9]*$"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^version-[0-9]+$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "captured",
+                        "triaged",
+                        "ready-to-route",
+                        "repository",
+                        "confirmation"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "version",
+                    "updatedAt",
+                    "status"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "schema_version",
+              "view",
+              "revision",
+              "counts",
+              "rows"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "view": {
+                "const": "handoffs"
+              },
+              "revision": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "delivery": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "prototype": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "delivery",
+                  "prototype"
+                ]
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rows": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^idea-[1-9][0-9]*$"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^version-[0-9]+$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "target": {
+                      "type": "string",
+                      "enum": [
+                        "prototype",
+                        "delivery"
+                      ]
+                    },
+                    "packet": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reference": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "receipt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "version",
+                    "updatedAt",
+                    "target",
+                    "packet",
+                    "reference",
+                    "receipt"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "schema_version",
+              "view",
+              "revision",
+              "counts",
+              "total",
+              "rows"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "view": {
+                "const": "requests"
+              },
+              "revision": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "next_cursor": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rows": {
+                "type": "array",
+                "maxItems": 25,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "proposalId": {
+                      "type": "string",
+                      "pattern": "^idea-[1-9][0-9]*$"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "recordVersion": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "recordRef": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sourceCurrent": {
+                      "const": true
+                    },
+                    "gateState": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "resolution": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/ProposalRepositoryResolutionRecordV1"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "resolvedRepositoryRef": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "recovery": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/ProposalRepositoryResolutionRecordV1"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "proposalId",
+                    "title",
+                    "recordVersion",
+                    "recordRef",
+                    "sourceCurrent",
+                    "gateState",
+                    "resolution",
+                    "resolvedRepositoryRef",
+                    "recovery"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "schema_version",
+              "view",
+              "revision",
+              "total",
+              "next_cursor",
+              "rows"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "view": {
+                "const": "attachments"
+              },
+              "revision": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "rows": {
+                "type": "array",
+                "maxItems": 50,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^idea-[1-9][0-9]*$"
+                    },
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 49
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "index"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "schema_version",
+              "view",
+              "revision",
+              "rows"
+            ]
+          }
+        ],
+        "example": {
+          "schema_version": 1,
+          "view": "workspace",
+          "revision": "988dcd95-bc4d-4c37-bb09-5d6567b93ba1",
+          "total": 0,
+          "examples": [],
+          "counts": {
+            "confirmation": 0,
+            "repository": 0,
+            "review": 0
+          },
+          "handoffs": {
+            "delivery": 0,
+            "prototype": 0
+          },
+          "lifecycle": {
+            "captured": 0,
+            "triaged": 0,
+            "accepted": 0,
+            "rejected": 0,
+            "implemented": 0,
+            "parked": 0
+          }
+        },
+        "x-oos-canonical-schema": "contracts/proposal-workflow/overview-result.schema.json"
       }
     }
   }

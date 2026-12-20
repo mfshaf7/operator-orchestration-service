@@ -15,6 +15,8 @@ draft host; it is not a Proposal record authority.
 
 - `contracts/proposal-workflow/manifest.json` records live, contract-admitted,
   and deferred capabilities.
+- `contracts/proposal-workflow/overview-result.schema.json` defines the Console
+  totals and revision-bound pages. Read the current record before acting.
 - `contracts/proposal-workflow/register-result.schema.json` defines selector-bound,
   bounded read-only summaries; `summaryOnly` records are not submission authority.
 - `contracts/proposal-workflow/command.schema.json` defines versioned triage,
@@ -93,6 +95,7 @@ events and original command replay retain the recorded decision.
 
 The versioned Proposal workflow routes are:
 
+- `GET /v1/proposals/overview` (dedicated Console identity only)
 - `GET /v1/proposals/register`
 - `GET /v1/proposals/{proposal_id}/projection`
 - `POST /v1/proposals/{proposal_id}/commands`

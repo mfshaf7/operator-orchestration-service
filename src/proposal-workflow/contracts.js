@@ -27,6 +27,7 @@ const schemaFilenames = [
   "handoff-application-result.schema.json",
   "history.schema.json",
   "register-result.schema.json",
+  "overview-result.schema.json",
   "projection.schema.json",
   "repository-resolution.schema.json",
   "repository-resolution-record.schema.json",

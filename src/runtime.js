@@ -153,6 +153,10 @@ export function createRuntime({
     },
   });
   const proposalWorkflowService = createProposalWorkflowService({
+    overview: {
+      root: env.OOS_ART_WORK_STATE_ROOT ? path.join(deliveryArtWorkStateRoot(env),"proposal-overview") : null,
+      namespace: [config.openProject,config.callerAuth.callerSecrets?.["governance-operations-console"]??null],
+    },
     audit,
     deliveryIngressService,
     openProjectClient,

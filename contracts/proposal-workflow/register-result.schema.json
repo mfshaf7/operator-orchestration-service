@@ -20,6 +20,10 @@
     "workflow_id": {
       "const": "proposal-register"
     },
+    "recheck_required": {
+      "const": true,
+      "description": "Outstanding repository confirmation requires a full read on the next refresh, including when this page has no matches."
+    },
     "selector": {
       "type": "object",
       "additionalProperties": false,
@@ -62,7 +66,7 @@
     },
     "records": {
       "type": "array",
-      "maxItems": 25,
+      "maxItems": 100,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -194,6 +198,55 @@
           "minimum": 0
         }
       }
+    },
+    "lifecycle": {
+      "description": "Underlying Proposal lifecycle counts for this overview window, including records omitted from the action and outcome lists.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "captured",
+        "triaged",
+        "accepted",
+        "rejected",
+        "implemented",
+        "parked"
+      ],
+      "properties": {
+        "captured": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "triaged": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "accepted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "rejected": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "implemented": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "parked": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "counts_unavailable": {
+      "const": true,
+      "description": "A linked source prevents confirming totals. Show only certain text matches. Do not infer totals from these rows."
     }
   },
   "example": {
@@ -207,5 +260,45 @@
     "records": [],
     "source_total": 0,
     "next_cursor": null
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "lifecycle"
+              ]
+            },
+            {
+              "required": [
+                "counts"
+              ]
+            },
+            {
+              "required": [
+                "counts_unavailable"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "records": {
+            "maxItems": 25
+          }
+        }
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "counts",
+          "counts_unavailable"
+        ]
+      }
+    }
+  ]
 }

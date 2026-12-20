@@ -6618,6 +6618,24 @@ function readDeliveryFieldValue(payload, fieldMap, fieldName) {
       };
     },
 
+    // Same project and type as listIdeas. Read newest edits first, with a
+    // stable tie-break for timestamp boundaries. Do not infer deletion from
+    // this list. The summary reader checks membership independently.
+    async listIdeaChanges({limit,offset}) {
+      const query = buildIdeaListQuery(config,{limit,offset});
+      query.set("sortBy",JSON.stringify([["updatedAt","desc"],["id","desc"]]));
+      const response = await executeRequestWithRetry(
+        joinUrl(config.baseUrl,"/api/v3/projects/"+config.projectIdentifier+"/work_packages?"+query),
+        {method:"GET",headers:requestHeaders()},{retries:1});
+      const body = await readJson(response);
+      if (!response.ok) throw mapOpenProjectError(response.status,body);
+      const elements = body?._embedded?.elements;
+      if (!Array.isArray(elements) || body.count !== elements.length || body.offset !== offset || body.pageSize !== limit ||
+          elements.some(row=>row?._links?.type?.href !== "/api/v3/types/"+config.ideaTypeId))
+        throw new OpenProjectError("backend_contract_drift","The Proposal change page is incomplete.",502);
+      return {items:elements.map(row=>mapWorkPackageToIdeaRecord(config,row)),total:body.total,limit,offset};
+    },
+
     async listIdeas({ limit, offset }) {
       const params = buildIdeaListQuery(config, { limit, offset });
       let response;

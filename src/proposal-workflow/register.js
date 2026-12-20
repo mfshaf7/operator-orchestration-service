@@ -42,12 +42,12 @@ function selectorOf({ query = "", status = "all", ingress = "all" } = {}) {
 }
 function binding(selector) { return createHash("sha256").update(JSON.stringify(selector)).digest("hex"); }
 function cursorOf(cursor, selector) {
-  if (cursor == null || cursor === "") return { page: 1, index: 0, total: null, anchor: null };
+  if (cursor == null || cursor === "") return { page: 1, index: 0, total: null, anchor: null, sparse: false };
   if (typeof cursor !== "string" || cursor.length > 600 || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw invalid();
   let value;
   try { value = JSON.parse(Buffer.from(cursor, "base64url").toString()); } catch { throw invalid(); }
-  if (!value || Object.keys(value).sort().join() !== "anchor,index,page,selector,total" || value.selector !== binding(selector) ||
-      !Number.isSafeInteger(value.page) || value.page < 1 || value.page > 10000000 || !Number.isSafeInteger(value.index) || value.index < 0 || value.index >= PAGE_SIZE ||
+  if (!value || Object.keys(value).sort().join() !== "anchor,index,page,selector,sparse,total" || value.selector !== binding(selector) ||
+      typeof value.sparse !== "boolean" || !Number.isSafeInteger(value.page) || value.page < 1 || value.page > 10000000 || !Number.isSafeInteger(value.index) || value.index < 0 || value.index >= PAGE_SIZE ||
       !Number.isSafeInteger(value.total) || value.total < 0 || (value.anchor !== null && !/^idea-[1-9][0-9]*$/.test(value.anchor)) || (value.index > 0 && !value.anchor)) throw invalid();
   return value;
 }
@@ -65,43 +65,80 @@ function stateOf(p, deliveryLink) {
   return p.route?.source_custody.repository_gate_state === "pending" || p.repository_resolution_history_pending === true
     ? "waiting-on-repository" : "ready-to-route";
 }
-function matches(p, status, selector) {
-  const matchesStatus = selector.status === "all" ||
-    (STATUS_GROUPS[selector.status]?.includes(status) ?? status === selector.status);
-  if (!matchesStatus || selector.ingress !== "all" && p.source.ingress !== selector.ingress) return false;
-  if (!selector.query) return true;
-  return [p.proposal_id, p.record_ref, p.title, p.body, p.record_version, p.source.ingress, "Workspace Proposals", p.route?.target,
-    p.route?.rationale, p.route?.source_custody.owner, p.route?.source_custody.source_ref, p.route?.source_custody.rationale,
-    p.route?.source_custody.repository_mode, p.route?.source_custody.repository_gate_state, status,
-    status === "ready-to-route" ? "review" : status === "waiting-on-repository"
-      ? p.repository_resolution_history_pending ? "confirm repo waiting on repository" : "repo needed waiting on repository"
-      : status === "waiting-on-source" ? "needs source" : ""]
-    .filter(Boolean).join(" ").toLowerCase().includes(selector.query);
+// Search each complete text field once, even when the linked outcome
+// has several possible labels. Never match a phrase across two fields.
+function searchSelection(selector) {
+  const query = selector.query.replace(/\s+/g, " ");
+  const textMatches = new WeakMap();
+  const includes = value => typeof value === "string" &&
+    (query.includes(" ") ? value.replace(/\s+/g, " ") : value).toLowerCase().includes(query);
+  return function matches(p, status, linkedStatus = null) {
+    if (selector.status !== "all" && !(STATUS_GROUPS[selector.status]?.includes(status) ?? status === selector.status) ||
+        selector.ingress !== "all" && p.source.ingress !== selector.ingress) return false;
+    if (!query) return true;
+    if (!textMatches.has(p)) {
+      const gate = p.route?.source_custody;
+      textMatches.set(p, [p.proposal_id, p.record_ref, p.title, p.body, p.triage_summary, p.decision_notes, p.record_version,
+        p.source.ingress === "console" ? "Console-created" : p.source.ingress + "-fed",
+        "Workspace Proposals", p.route?.target ?? "Not decided", p.route?.rationale,
+        gate?.owner, gate?.source_ref, gate?.rationale, gate?.repository_mode, gate?.repository_gate_state].some(includes));
+    }
+    if (textMatches.get(p) || includes(status)) return true;
+    switch (status) {
+      case "retired": return includes("Delivery retired");
+      case "done": return p.status !== "implemented" && Boolean(linkedStatus) &&
+        !["done", "retired"].includes(linkedStatus) && includes("In Delivery");
+      case "ready-to-route": return includes("Handoff review");
+      case "waiting-on-repository": return includes("Waiting on repository") ||
+        includes(p.repository_resolution_history_pending ? "Confirm repo" : "Repo needed");
+      case "waiting-on-source": return includes("Needs source") || includes("Waiting on source");
+      default: return false;
+    }
+  };
 }
 
 // Summary reads do not expand Delivery children or grant mutation authority.
 // Only a persisted repository acknowledgement requires a journal check.
 export function createProposalRegisterReader({ openProjectClient, projectRecord, ingressOf }) {
-  return async function readRegister({ cursor = null, view = null, ...input } = {}) {
+  return async function readRegister({ cursor = null, view = null, callerId = null, countsOnly = false, ...input } = {}) {
     const selector = selectorOf(input);
-    const overview = view === "overview";
+    const digest = view === "digest";
+    const combined = view === "search";
+    if (countsOnly && (!combined || !cursor)) throw invalid();
+    let countsUnavailable = false;
+    const overview = view === "overview" || digest;
+    // A status selection narrows the visible rows. The cards always cover
+    // every status in the same text and ingress scope.
+    const matches = searchSelection(combined ? { ...selector, status: "all" } : selector);
+    const selected = status => selector.status === "all" ||
+      (STATUS_GROUPS[selector.status]?.includes(status) ?? selector.status === status);
     const summary = view === "summary";
-    if (view !== null && !overview && !summary || (overview || summary) && selector.status !== "all" ||
+    if (view !== null && !overview && !summary && !combined || (overview || summary) && selector.status !== "all" ||
         overview && (selector.query || selector.ingress !== "all")) throw invalid();
-    const cursorScope = view ? { ...selector, view } : selector;
+    const cursorScope = { ...selector, view, callerId };
     const position = cursorOf(cursor, cursorScope), records = [];
-    const counts = summary ? Object.fromEntries(RECORD_STATUSES.map(status => [status, 0])) : null;
+    const bulk = digest || combined;
+    const lifecycle = digest ? { captured:0, triaged:0, accepted:0, rejected:0, implemented:0, parked:0 } : null;
+    const counts = summary || combined ? Object.fromEntries(RECORD_STATUSES.map(status => [status, 0])) : null;
     let { page, index, total, anchor } = position;
     // Cursors keep the original 25-row unit across mixed revisions. Count
     // windows always start at rows 0, 100, 200, ... and return no records.
-    if (summary && (index || anchor || (page - 1) % SCAN_PAGES)) throw invalid();
-    const sourceLimit = summary ? SUMMARY_SIZE : PAGE_SIZE;
+    if (cursor && !anchor) throw changed();
+    if ((summary || bulk) && (index || (page - 1) % SCAN_PAGES)) throw invalid();
+    // After a complete empty window the next boundary is aligned to
+    // 100 rows. Read it once. Dense pages retain the smaller first read.
+    const wide = summary || bulk || position.sparse;
+    if (position.sparse && (summary || overview || combined || index || (page - 1) % SCAN_PAGES)) throw invalid();
+    const sourceLimit = wide ? SUMMARY_SIZE : PAGE_SIZE;
+    let pendingConfirmation = false;
     const result = next_cursor => ({
       schema_version: 1, workflow_id: "proposal-register", selector, records,
-      source_total: total, next_cursor, ...(counts ? { counts } : {}),
+      source_total: total, next_cursor, ...(countsUnavailable ? { counts_unavailable: true } : counts ? { counts } : {}),
+      ...(lifecycle ? { lifecycle } : {}),
+      ...(pendingConfirmation ? { recheck_required: true } : {}),
     });
-    for (let scanned = 0; scanned < SCAN_PAGES; scanned += summary ? SCAN_PAGES : 1) {
-      const offset = summary ? 1 + (page - 1) / SCAN_PAGES : page;
+    for (let scanned = 0; scanned < SCAN_PAGES; scanned += wide ? SCAN_PAGES : 1) {
+      const offset = wide ? 1 + (page - 1) / SCAN_PAGES : page;
       const source = await openProjectClient.listIdeas({ limit: sourceLimit, offset });
       if (!source || !Array.isArray(source.items) || source.items.length > sourceLimit || source.limit !== sourceLimit || source.offset !== offset ||
           !Number.isSafeInteger(source.total) || source.total < 0 || source.items.length !== Math.min(sourceLimit, Math.max(0, source.total - (offset - 1) * sourceLimit))) {
@@ -111,12 +148,39 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
       total = source.total;
       const ids = source.items.map(row => row.ideaId);
       if (new Set(ids).size !== ids.length || ids.some(id => !/^idea-[1-9][0-9]*$/.test(id))) throw changed();
+      // OpenProject sorts by descending ID. A stable total alone misses a
+      // simultaneous insert and removal. For a gap, verify the previous
+      // position rather than assuming Proposal IDs are contiguous.
+      const number = id => BigInt(id.slice(5));
+      if (ids.some((id, i) => i > 0 && number(id) >= number(ids[i - 1]))) throw changed();
+      if (anchor && index === 0) {
+        if (!ids.length || number(ids[0]) >= number(anchor)) throw changed();
+        if (number(ids[0]) + 1n !== number(anchor)) {
+          const boundary = (page - 1) * PAGE_SIZE;
+          const prior = await openProjectClient.listIdeas({ limit: 1, offset: boundary });
+          if (prior?.offset !== boundary || prior.limit !== 1 || prior.total !== total ||
+              prior.items?.length !== 1 || prior.items[0].ideaId !== anchor) throw changed();
+        }
+      }
       // Apply the same source mapping as the final projection before touching
       // a related workspace or journal. Keep original offsets for paging.
       const inScope = row => selector.ingress === "all" || !ingressOf || ingressOf(row) === selector.ingress;
       // Implemented is already terminal for counts. Keep the current linked
       // outcome on actual rows so the Hub can still show the separate fact.
-      const candidates = source.items.slice(index).filter(row => inScope(row) && (!summary || row.status !== "implemented"));
+      const projectedLinks = new Map();
+      const candidates = [];
+      for (const row of source.items.slice(index)) {
+        if (overview || !row.deliveryRef || !inScope(row) || (summary && row.status === "implemented")) continue;
+        if (selector.query) {
+          // A name or note that misses every possible linked outcome needs
+          // no Delivery read. Use the same projection for the final decision.
+          const p = await projectRecord(row, { summary });
+          projectedLinks.set(row, p);
+          if (!matches(p, "done") && !matches(p, "done", "in-progress") &&
+              !matches(p, "retired") && !matches(p, "waiting-on-source")) continue;
+        }
+        candidates.push(row);
+      }
       const linkedIds = overview ? [] : [...new Set(candidates.flatMap(row => /^openproject:\/\/work_packages\/([1-9][0-9]*)$/.exec(row.deliveryRef ?? "")?.slice(1).map(Number) ?? []))];
       let delivery = null;
       if (linkedIds.length && typeof openProjectClient.listPrototypeDeliveryApplicationTargets === "function") {
@@ -135,43 +199,65 @@ export function createProposalRegisterReader({ openProjectClient, projectRecord,
       for (; index < source.items.length; index++) {
         const row = source.items[index];
         if (!inScope(row)) continue;
-        const projected = await projectRecord(row, { summary }), observedAt = new Date().toISOString();
+        const projected = projectedLinks.get(row) ?? await projectRecord(row, { summary }), observedAt = new Date().toISOString();
         const projection = overview ? { ...projected, body: null, decision_notes: null, triage_summary: null,
           source: { ...projected.source, context_ref: {}, native_ref: {} } } : projected;
+        if (projection.repository_resolution_history_pending) pendingConfirmation = true;
         const linkedStatus = delivery?.get(projection.delivery_ref) ?? null;
         const deliveryLink = !overview && projection.delivery_ref ? { recordRef: projection.delivery_ref, status: linkedStatus,
           observedAt, sourceState: linkedStatus === null ? "unavailable" : "current" } : undefined;
         const status = stateOf(projection, deliveryLink);
-        const matchesSelection = matches(projection, status, selector);
+        const matchesSelection = matches(projection, status, linkedStatus);
         const unverifiedLink = projection.projection_state === "current" && projection.status !== "implemented" &&
           deliveryLink?.sourceState === "unavailable";
         if (unverifiedLink) {
-          const matchesDone = matches(projection, "done", selector);
-          const matchesRetired = matches(projection, "retired", selector);
-          const couldMatch = matchesDone || matchesRetired;
-          if (counts && (matchesSelection || couldMatch)) {
+          const matchesDone = matches(projection, "done");
+          const matchesRetired = matches(projection, "retired");
+          const matchesActive = matches(projection, "done", "in-progress");
+          const couldMatch = matchesDone || matchesActive || matchesRetired;
+          if (combined && (matchesSelection || couldMatch)) {
+            // A broad text match can still be displayed with its unavailable
+            // link. Never guess the card totals or a status-dependent match.
+            if (selector.status !== "all" || couldMatch && (!matchesSelection || !matchesDone || !matchesRetired || !matchesActive)) {
+              throw new HttpError(502, "proposal_register_status_unavailable", "Delivery status could not be confirmed for this Proposal selection. Retry or choose All states.");
+            }
+            countsUnavailable = true;
+          } else if (counts && (matchesSelection || couldMatch)) {
             throw new HttpError(502, "proposal_summary_source_unavailable", "Delivery status could not be confirmed for the Proposal counts.");
           }
-          if (couldMatch && (!matchesSelection || matchesDone !== matchesRetired)) {
+          if (couldMatch && (!matchesSelection || matchesDone !== matchesRetired || matchesActive !== matchesDone)) {
             throw new HttpError(502, "proposal_register_status_unavailable", "Delivery status could not be confirmed for this Proposal selection. Retry or choose All states.");
           }
         }
         if (!matchesSelection) continue;
         if (counts) {
           counts[status]++;
-          continue;
+          if (!combined || countsOnly || !selected(status)) continue;
+        }
+        if (lifecycle) {
+          if (!Object.hasOwn(lifecycle, projection.status) || projection.projection_state !== "current")
+            throw new HttpError(502, "proposal_overview_invalid", "Proposal status could not be confirmed.");
+          lifecycle[projection.status]++;
+          const gate = projection.route?.source_custody;
+          const request = gate?.classification === "new-repo-required" && (projection.status === "accepted" ||
+            (projection.status === "implemented" && (projection.repository_resolution || gate.repository_gate_state === "resolved")));
+          const action = !projection.delivery_ref && !["implemented", "rejected", "parked"].includes(projection.status);
+          // Preserve the two examples used by the advisor and every row
+          // that can contribute to an action, request or transition.
+          if (!(page === 1 && index < 2) && !request && !action && projection.handoff.state !== "applied") continue;
         }
         records.push({ creationKnown:typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)), createdAt: row.createdAt ?? projection.updated_at, projection: overview ? projection : registerProjection(projection), ...(deliveryLink ? { deliveryLink } : {}), summaryOnly: true,
           history: { schema_version: 1, proposal_id: projection.proposal_id, record_version: projection.record_version, events: [], next_cursor: null } });
-        if (records.length === PAGE_SIZE) {
+        if (!bulk && records.length === PAGE_SIZE) {
           const nextIndex = index + 1, more = (page - 1) * PAGE_SIZE + nextIndex < total;
-          return result(more ? encodeCursor({ page: nextIndex === PAGE_SIZE ? page + 1 : page, index: nextIndex % PAGE_SIZE, total,
-            anchor: nextIndex === PAGE_SIZE ? null : row.ideaId }, cursorScope) : null);
+          return result(more ? encodeCursor({ page: page + Math.floor(nextIndex / PAGE_SIZE), index: nextIndex % PAGE_SIZE, total, sparse: false,
+            anchor: row.ideaId }, cursorScope) : null);
         }
       }
-      page += summary ? SCAN_PAGES : 1; index = 0; anchor = null;
+      page += wide ? SCAN_PAGES : 1; index = 0; anchor = ids.at(-1);
       if ((page - 1) * PAGE_SIZE >= total) return result(null);
     }
-    return result(encodeCursor({ page, index: 0, total, anchor: null }, cursorScope));
+    const sparse = !bulk && !summary && !overview && !records.length && (page - 1) % SCAN_PAGES === 0;
+    return result(encodeCursor({ page, index: 0, total, anchor, sparse }, cursorScope));
   };
 }

@@ -1,3 +1,4 @@
+import {journalReceipts} from "./proposal-workflow/overview.js";
 import { summarizePrototypeOverview } from "./prototype-landing/overview.js";
 import { createDeliveryHistoryReader } from "./delivery-history-reader.js";
 import { executionPISelection } from "./delivery-execution-pi-source.js";
@@ -721,14 +722,21 @@ async function handleCapture({
   ideaService,
 }) {
   const caller = authenticateCaller(request, config);
-  const body = await readJsonBody(request);
+  const body = await readJsonBody(request, { maxBytes: MAX_PROPOSAL_COMMAND_BODY_BYTES });
   assertObject(body.operator, "operator");
   assertNonEmptyString(body.operator.id, "operator.id");
   assertNonEmptyString(body.title, "title");
+  const title = body.title.trim();
+  if (Array.from(title).length > 120) {
+    throw new HttpError(400, "validation_failed", "Proposal title must be 120 characters or fewer. Put details in the description.");
+  }
+  if (body.body !== undefined && (typeof body.body !== "string" || Array.from(body.body).length > 4096)) {
+    throw new HttpError(400, "validation_failed", "Proposal description must be text of 4,096 characters or fewer.");
+  }
   const source = normalizeIdeaSource(body);
 
   const result = await ideaService.captureIdea({
-    body: typeof body.body === "string" ? body.body : "",
+    body: body.body ?? "",
     callerId: caller.id,
     correlationId: createCorrelationId(request),
     operator: {
@@ -739,7 +747,7 @@ async function handleCapture({
       id: body.operator.id.trim(),
     },
     source,
-    title: body.title.trim(),
+    title,
   });
 
   sendJson(response, 200, result);
@@ -1281,6 +1289,7 @@ async function handleProposalProjection({
     throw new HttpError(400, "proposal_read_query_invalid", "include_history must be true or false.");
   }
   const projection = await proposalWorkflowService[includeHistory === "true" ? "getSnapshot" : "getProjection"]({
+    snapshotPages: request.headers["x-proposal-history"] === "snapshot",
     callerId: caller.id,
     correlationId: createCorrelationId(request),
     proposalId,
@@ -1569,6 +1578,7 @@ async function handleProposalHistory({
   const caller = authenticateCaller(request, config);
   assertProposalWorkflowConfigured(config);
   const history = await proposalWorkflowService.getHistory({
+    snapshotPages: request.headers["x-proposal-history"] === "snapshot",
     callerId: caller.id,
     correlationId: createCorrelationId(request),
     cursor: url.searchParams.get("cursor"),
@@ -4299,7 +4309,20 @@ async function handleProposalTargetApplication({ action, applicationId, config, 
   } else if (action === "submit") {
     sendJson(response, 202, await proposalTargetApplicationService.submit({ callerId: caller.id, input: await readJsonBody(request, { canonical: true, maxBytes: 65536 }) }));
   } else if (action === "read") {
-    const result = await proposalTargetApplicationService.project(applicationId, { callerId: caller.id });
+    const query = new URL(request.url, "http://localhost").searchParams;
+    if ([...query.keys()].some(key => key !== "check") || query.getAll("check").length > 1 ||
+        query.has("check") && query.get("check") !== "proposal") {
+      throw new HttpError(400, "proposal_target_command_invalid", "Choose one Proposal handoff check.");
+    }
+    const result = await proposalTargetApplicationService.project(applicationId, {
+      callerId: caller.id, checkProposal: query.has("check"),
+    });
+    if (result.status === "not-started") {
+      return sendSourceProjection(response, request, result, () => ({
+        recordRef: "oos://proposal-target-applications/" + applicationId, sourceOwner: "operator-orchestration-service",
+        eventSequence: 0, sourceRevision: sourceRevisionDigest(result),
+      }));
+    }
     sendSourceProjection(response, request, result, () => ({ eventSequence: result.revision, recordRef: `oos://proposal-target-applications/${applicationId}`, sourceOwner: "operator-orchestration-service", sourceRevision: `revision-${result.revision}`, sourceTimestamp: result.history.at(-1)?.at }));
   } else {
     const body = await readJsonBody(request, { canonical: true, maxBytes: 1024 });
@@ -7785,6 +7808,29 @@ export function createApp({
         return;
       }
 
+      if (request.method === "GET" && url.pathname === "/v1/proposals/overview") {
+        const caller=authenticateCaller(request,config);
+        assertProposalWorkflowConfigured(config);
+        assertCallerIdentityBound(caller,"Proposal overview");
+        if (caller.id!=="governance-operations-console") throw new HttpError(403,"proposal_overview_denied","Console access required.");
+        if ([...url.searchParams.keys()].some(key=>url.searchParams.getAll(key).length!==1))
+          throw new HttpError(400,"proposal_overview_query_invalid","Select one overview page.");
+        const selection=Object.fromEntries(url.searchParams);
+        const correlationId=createCorrelationId(request);
+        let result;
+        try {
+          result=await proposalWorkflowService.getOverview(selection,
+            version=>journalReceipts(lifecycleTransitionService,caller.id,correlationId,version),correlationId);
+        } catch(error) {
+          if ([401,403].includes(error.statusCode)) throw new HttpError(error.statusCode,"proposal_overview_denied","Proposal access denied.");
+          throw error;
+        }
+        sendSourceProjection(response,request,result,()=>({recordRef:"openproject://projects/workspace-proposals",
+          sourceOwner:"workspace-proposals",sourceRef:sourceReadViewRef(url,selection),
+          sourceRevision:sourceRevisionDigest(result),sourceTimestamp:new Date().toISOString()}));
+        return;
+      }
+
       if (request.method === "GET" && url.pathname === "/v1/proposals/register") {
         const caller = authenticateCaller(request, config);
         assertProposalWorkflowConfigured(config);
@@ -7808,8 +7854,22 @@ export function createApp({
           response.end();
           return;
         }
-        const result = await authorized(() => proposalWorkflowService.getRegister({...selection,callerId:caller.id,correlationId:createCorrelationId(request)}));
-        if (probe && !result.next_cursor) {
+        const countsOnly = request.headers["x-proposal-counts"] === "only";
+        const result = await authorized(() => proposalWorkflowService.getRegister({
+          ...selection, ...(countsOnly ? { countsOnly } : {}), callerId:caller.id, correlationId:createCorrelationId(request),
+        }));
+        // A project timestamp cannot prove a specific visible page is unchanged.
+        // Verify its actual rows, links and journal state under current access.
+        if (probe && !selection.view) {
+          const tag = sourceRevisionDigest([caller.id, selection, { ...result, records: result.records.map(row =>
+            row.deliveryLink ? { ...row, deliveryLink: { ...row.deliveryLink, observedAt: null } } : row) }]);
+          response.setHeader("X-Proposal-Version", tag);
+          if (probe === tag) {
+            response.writeHead(204, { "Cache-Control": "no-store" });
+            response.end();
+            return;
+          }
+        } else if (probe && !result.next_cursor) {
           const current = await stamp();
           const expected = selection.cursor ? probe : version;
           if (expected && expected !== "check" && current !== expected) {
