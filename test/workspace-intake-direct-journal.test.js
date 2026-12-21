@@ -68,15 +68,15 @@ test("direct journal pagination counts pending requests beyond visible pages and
   assert.equal(last.records.length, 1);
   assert.equal(last.next_cursor, null);
   assert.equal(new Set([...page.records, ...last.records].map(row => row.request_id)).size, 26);
-  for (const [callerId, input] of [
-    ["other", { ...selector, cursor: page.next_cursor }],
-    [caller, { ...selector, target: { kind: "component", name: "intake-proof" }, cursor: page.next_cursor }],
-    [caller, { ...selector, custody_request_id: "custody:synthetic" }],
-    [caller, { ...selector, source_class: "delivery" }],
-    [caller, { ...selector, target: { kind: "repo", name: "intake-proof" } }],
-    [caller, { ...selector, cursor: "../state.json" }],
-    [caller, { ...selector, extra: true }],
-  ]) await assert.rejects(h.service.list({ callerId, input }));
+  for (const [[callerId, input], expectedFailure] of [
+    [["other", { ...selector, cursor: page.next_cursor }], { code: "workspace_intake_cursor_invalid" }],
+    [[caller, { ...selector, target: { kind: "component", name: "intake-proof" }, cursor: page.next_cursor }], { code: "workspace_intake_cursor_invalid" }],
+    [[caller, { ...selector, custody_request_id: "custody:synthetic" }], { code: "workspace_intake_list_invalid", message: /exact custody/ }],
+    [[caller, { ...selector, source_class: "delivery" }], { code: "workspace_intake_list_invalid", message: /exact custody/ }],
+    [[caller, { ...selector, target: { kind: "repo", name: "intake-proof" } }], { code: "workspace_intake_list_invalid", message: /custody listing/ }],
+    [[caller, { ...selector, cursor: "../state.json" }], { code: "workspace_intake_list_invalid", message: /exact custody/ }],
+    [[caller, { ...selector, extra: true }], { code: "workspace_intake_list_invalid", message: /exact custody/ }],
+  ]) await assert.rejects(h.service.list({ callerId, input }), expectedFailure);
 });
 
 test("corrupt durable Intake state fails closed on direct recovery", async t => {

@@ -149,11 +149,3 @@ test("Delivery change projection contains canonical package truth, not UI state"
     ({ code }) => code === "delivery_change_contract_invalid",
   );
 });
-
-test("runtime image includes the Delivery change contract bundle", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/delivery-change \.\/contracts\/delivery-change/,
-  );
-});

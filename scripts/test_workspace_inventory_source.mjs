@@ -583,7 +583,9 @@ path.write_text(yaml.safe_dump(data, sort_keys=False))
     valid_until: new Date(Date.parse(at) + 300000).toISOString() });
   await writeFile(checkpointPath, JSON.stringify(checkpoint()));
   const reader = createCanonicalSourceRepositoryReader({ authorityRoot: repo, clock: () => new Date(at) });
-  assert.throws(() => reader({ ownerRepo: "inventory-proof-repo", legacyRepository: null }));
+  assert.throws(() => reader({ ownerRepo: "inventory-proof-repo", legacyRepository: null }), {
+    status: 1, stderr: /WorkspaceInventoryError: ordinary source requires a current active repository/,
+  });
   const repoTarget = repositoryCandidate.target;
   const repoState = await sourceClient.state(repoTarget);
   const repoRequest = bindInventory({ ...request,

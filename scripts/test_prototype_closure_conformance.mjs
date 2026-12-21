@@ -1,10 +1,10 @@
+import { prototypeId, seedStudioExample } from "../test-fixtures/prototype-maturity/studio-source.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { closureDigest } from "../src/prototype-closure/contracts.js";
 import { createPrototypeClosureAuthorityResolver } from "../src/prototype-closure/authority-resolver.js";
 import { createPrototypeClosureService } from "../src/prototype-closure/service.js";
@@ -13,7 +13,6 @@ import { createPrototypeClosureStore } from "../src/prototype-closure/store.js";
 
 const at = "2026-09-14T12:00:00.000Z";
 const caller = "operator:workspace-owner";
-const prototypeId = "client-review-portal";
 const cases = {
   positive: "case:prototype-work-1109-positive",
   negative: "case:prototype-work-1109-negative",
@@ -90,7 +89,7 @@ function ownerEvidence(action, state, { missingTarget = false } = {}) {
     };
   }
   if (action === "graduate-source") {
-    const repoRef = "repo://owner/client-review-portal";
+    const repoRef = `repo://owner/${prototypeId}`;
     return {
       accepted_delivery_target_receipt_ref: proof("delivery", state.accepted_delivery_target_receipt_ref, "operator-orchestration-service", {
         sourcePacketRef: state.delivery_packet_ref, proofPrototypeId: prototypeId,
@@ -131,7 +130,7 @@ function fieldsFor(action, evidence) {
   };
   if (action === "graduate-source") return {
     accepted_delivery_target_receipt_ref: evidence.accepted_delivery_target_receipt_ref.ref,
-    durable_owner_ref: "owner:client-review", durable_repo_ref: "repo://owner/client-review-portal",
+    durable_owner_ref: "owner:client-review", durable_repo_ref: `repo://owner/${prototypeId}`,
     durable_owner_acceptance_ref: evidence.durable_owner_acceptance_ref.ref,
     transfer_strategy: "transfer",
   };
@@ -378,6 +377,11 @@ try {
   const consoleClone = path.join(root, "console");
   revisions.wgcf = cloneExact(wgcfRoot, wgcfClone);
   revisions.console = cloneExact(consoleRoot, consoleClone);
+  assert.deepEqual(await readFile(path.join(consoleRoot, "package-lock.json")),
+    await readFile(path.join(consoleClone, "package-lock.json")));
+  const modules = path.join(consoleRoot, "node_modules");
+  await access(path.join(modules, "next/package.json"));
+  await symlink(modules, path.join(consoleClone, "node_modules"), "dir");
   revisions.studio = git(studioRoot, "rev-parse", "refs/remotes/origin/main");
   revisions.oos = git(oosRoot, "rev-parse", "HEAD");
   const consoleClient = await import(pathToFileURL(path.join(consoleClone,
@@ -390,6 +394,8 @@ try {
   cloneExact(studioRoot, retirementRepo, true);
   cloneExact(studioRoot, staleRepo, true);
   cloneExact(studioRoot, unreviewedRepo, true);
+  for (const repo of [retirementRepo, staleRepo, unreviewedRepo]) await seedStudioExample(repo, git);
+  revisions.delivery_fixture = await seedStudioExample(deliveryRepo, git, "baseline-approved");
 
   const staleProvider = reviewProvider(staleRepo);
   const stale = runtime({ repo: staleRepo, provider: staleProvider,
@@ -439,16 +445,6 @@ try {
     terminal_receipt_absent: true,
   });
   record("merged source without delegated approval remains nonterminal", "passed", cases.negative, cases.gitNegative);
-
-  const registry = parseYaml(git(deliveryRepo, "show", "HEAD:prototypes.yaml"), { uniqueKeys: true });
-  const item = registry.prototypes.find((entry) => entry.id === prototypeId);
-  assert.ok(item);
-  item.delivery_packet_ref = "record://delivery-packets/client-review-portal-synthetic";
-  await writeFile(path.join(deliveryRepo, "prototypes.yaml"), stringifyYaml(registry));
-  git(deliveryRepo, "add", "prototypes.yaml");
-  git(deliveryRepo, "commit", "-m", "Seed isolated Delivery packet prerequisite");
-  git(deliveryRepo, "update-ref", "refs/remotes/origin/main", "main");
-  revisions.delivery_fixture = git(deliveryRepo, "rev-parse", "main");
 
   const deliveryProvider = reviewProvider(deliveryRepo);
   const delivery = runtime({ repo: deliveryRepo, provider: deliveryProvider,

@@ -432,7 +432,7 @@ test("accepted intent prevents blind replay after terminal evidence loss", async
     callerId: "governance-operations-console",
     command: command(),
     deliveryId: "delivery-886",
-  }));
+  }), { code: "delivery_change_dependency_failed" });
   await assert.rejects(
     target.service.applyCommand({
       callerId: "governance-operations-console",

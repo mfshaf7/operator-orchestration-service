@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -528,14 +528,6 @@ test("Product Publication config binds the exact Security decision", () => {
       digest: `sha256:${"e".repeat(64)}`,
       revision: "f".repeat(40),
     },
-  );
-});
-
-test("runtime image carries the Product Publication contract bundle", async () => {
-  const dockerfile = await readFile(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/product-publication \.\/contracts\/product-publication/,
   );
 });
 

@@ -117,12 +117,12 @@ test("submission resolves exact source-owner candidate before acknowledgement", 
   assert.equal(accepted.source_attestation.candidate_digest, sourceCandidate.candidate_digest);
 
   const mutations = [
-    (request) => { request.source.digest = `sha256:${"e".repeat(64)}`; },
-    (request) => { request.source.ref = "record://intake-candidates/altered"; },
-    (request) => { request.target.name = "altered"; request.target.record_id = "product:altered"; },
-    (request) => { request.requested_record.runtime_owner = "altered-owner"; },
+    [(request) => { request.source.digest = `sha256:${"e".repeat(64)}`; }, { code: "workspace_intake_source_candidate_mismatch", message: /Request source/ }],
+    [(request) => { request.source.ref = "record://intake-candidates/altered"; }, { code: "workspace_intake_source_candidate_not_found" }],
+    [(request) => { request.target.name = "altered"; request.target.record_id = "product:altered"; }, { code: "workspace_intake_source_candidate_mismatch", message: /Request target/ }],
+    [(request) => { request.requested_record.runtime_owner = "altered-owner"; }, { code: "workspace_intake_source_candidate_mismatch", message: /Requested record/ }],
   ];
-  for (const [index, mutate] of mutations.entries()) {
+  for (const [index, [mutate, expectedFailure]] of mutations.entries()) {
     const changed = structuredClone(command);
     mutate(changed.request);
     changed.request.request_id = `request:altered-${index}`;
@@ -132,7 +132,7 @@ test("submission resolves exact source-owner candidate before acknowledgement", 
     changed.decision.target = changed.request.target;
     changed.decision.outcome.approved_record = changed.request.requested_record;
     changed.decision = bindIntake(changed.decision, "decision_digest");
-    await assert.rejects(() => h.service.submit({ callerId: operator, input: changed }));
+    await assert.rejects(() => h.service.submit({ callerId: operator, input: changed }), expectedFailure);
   }
 
   const replay = await h.reopen().submit({ callerId: operator, input: command });

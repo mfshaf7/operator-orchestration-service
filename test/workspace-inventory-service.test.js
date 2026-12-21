@@ -271,7 +271,7 @@ test("cancel and dependency failure remain restart-safe", async (t) => {
 
   const failed = await harness(t, { sourceClient: { prepare: async () => { throw new Error("private dependency detail"); } } });
   await failed.service.submit({ callerId: caller, input });
-  await assert.rejects(failed.service.advance({ callerId: caller, requestId: input.request.request_id }));
+  await assert.rejects(failed.service.advance({ callerId: caller, requestId: input.request.request_id }), { code: "workspace_inventory_dependency_unavailable" });
   const projection = await failed.reopen().project(input.request.request_id, { callerId: caller });
   assert.equal(projection.status, "preparing");
   assert.equal(projection.failure.retryable, true);

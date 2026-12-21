@@ -48,5 +48,5 @@ test("inventory batches at most 100 involved IDs, paginates and deduplicates bot
   assert.ok(batches.length <= 4, "205 items must not cause 205 relation requests");
   assert.ok(batches.some(ids => ids.includes(100)) && batches.some(ids => ids.includes(101)));
   fail = true;
-  await assert.rejects(client.listDeliveryInitiatives({}));
+  await assert.rejects(client.listDeliveryInitiatives({}), { name: "OpenProjectError", statusCode: 403 });
 });

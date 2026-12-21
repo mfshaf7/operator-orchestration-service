@@ -53,17 +53,17 @@ test("unavailable or substituted native source cannot fall back to anonymous pub
   }
   const reader = createBootstrapSourceReader({ publicReader: { inspect: async () => { publicReads++; } }, platformOperations: {
     inspectOwnerControls: async () => { throw new Error("Synthetic unavailable provider"); } } });
-  await assert.rejects(reader.inspect(args));
+  await assert.rejects(reader.inspect(args), /Synthetic unavailable provider/);
   assert.equal(publicReads, 0);
 });
 
 test("unknown paths, mismatched current record and unknown storage fail before a protected read", async () => {
   let calls = 0;
   const reader = createBootstrapSourceReader({ publicReader: { inspect: async () => { calls++; } }, platformOperations: { inspectOwnerControls: async () => { calls++; } } });
-  await assert.rejects(reader.inspect({ ...args, paths: ["private-application.py"] }));
+  await assert.rejects(reader.inspect({ ...args, paths: ["private-application.py"] }), { code: "repository_private_source_unavailable" });
   const wrong = structuredClone(authority); wrong.record_ref.version++;
-  await assert.rejects(reader.inspect({ ...args, ownerAuthority: wrong }));
-  await assert.rejects(reader.inspect({ ...args, ownerAuthority: { canonical_authority: { kind: "unknown" }, authority_revision: "a".repeat(40) } }));
+  await assert.rejects(reader.inspect({ ...args, ownerAuthority: wrong }), { code: "repository_private_source_unavailable" });
+  await assert.rejects(reader.inspect({ ...args, ownerAuthority: { canonical_authority: { kind: "unknown" }, authority_revision: "a".repeat(40) } }), { code: "repository_private_source_unavailable" });
   assert.equal(calls, 0);
 });
 
@@ -80,6 +80,6 @@ test("a positive retained Git record uses the same protected client and keeps pu
   const source = await reader.inspect({ ...args, ownerAuthority: legacy });
   assert.equal(qualifiedOwnerSource(source, legacy), true);
   visibility = "private";
-  await assert.rejects(reader.inspect({ ...args, ownerAuthority: legacy }));
+  await assert.rejects(reader.inspect({ ...args, ownerAuthority: legacy }), { code: "repository_private_source_unavailable" });
   assert.equal(calls, 2);
 });

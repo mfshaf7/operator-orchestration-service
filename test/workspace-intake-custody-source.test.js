@@ -97,13 +97,13 @@ test("custody-scoped retained requests survive cold reopen without creating jour
   assert.equal(reopened.revision, 1);
   assert.equal(reopened.pending_request_count, 1);
   assert.equal((await h.reopen().list({ callerId: "other-caller", input: selector })).records.length, 0);
-  for (const input of [
-    { ...selector, target: { kind: "repo", name: "wrong-owner" } },
-    { ...selector, cursor: "0".repeat(64) },
-    { ...selector, cursor: "../state.json" },
-    { ...selector, target: { kind: "product", name: target.name } },
-    { ...selector, force: true },
-  ]) await assert.rejects(h.service.list({ callerId: caller, input }));
+  for (const [input, expectedFailure] of [
+    [{ ...selector, target: { kind: "repo", name: "wrong-owner" } }, { code: "workspace_intake_custody_source_mismatch" }],
+    [{ ...selector, cursor: "0".repeat(64) }, { code: "workspace_intake_cursor_invalid" }],
+    [{ ...selector, cursor: "../state.json" }, { code: "workspace_intake_list_invalid", message: /exact custody/ }],
+    [{ ...selector, target: { kind: "product", name: target.name } }, { code: "workspace_intake_list_invalid", message: /custody listing/ }],
+    [{ ...selector, force: true }, { code: "workspace_intake_list_invalid", message: /exact custody/ }],
+  ]) await assert.rejects(h.service.list({ callerId: caller, input }), expectedFailure);
 });
 
 test("retained request pages are bounded and cursor binds caller, custody and target", async t => {
@@ -152,20 +152,31 @@ test("retained request pages also bound bytes without skipping cursor rows", asy
 });
 
 test("custody source preparation denies missing owner, failed custody, target substitution and provider substitution", async (t) => {
-  for (const mode of ["unavailable", "denied", "wrong-target", "wrong-provider", "extra-field"]) {
+  for (const [mode, expectedFailure] of [
+    ["unavailable", { code: "workspace_intake_custody_source_unavailable", statusCode: 503 }],
+    ["denied", { code: "workspace_intake_custody_source_unavailable", statusCode: 409 }],
+    ["wrong-target", { code: "workspace_intake_custody_source_mismatch", statusCode: 409, message: /target must match/ }],
+    ["wrong-provider", { code: "workspace_intake_custody_source_mismatch", statusCode: 409, message: /Provider coordinates/ }],
+    ["extra-field", { code: "workspace_intake_preparation_invalid", statusCode: 400 }],
+  ]) {
     const h = await harness(t, { sourceAvailable: mode !== "unavailable", outcome: mode === "denied" ? "denied" : "allowed" });
     const input = { target: mode === "wrong-target" ? { kind: "repo", name: "another-owner" } : target,
       repository_custody: { request_id: h.request.request_id, requested_record: structuredClone(record) } };
     if (mode === "wrong-provider") input.repository_custody.requested_record.provider_repository = {
       provider: "github", provider_repository_id: "987654321", full_name: "other-owner/another-repo" };
     if (mode === "extra-field") input.repository_custody.token = "not-authority";
-    await assert.rejects(h.service.prepare({ callerId: caller, input }));
+    await assert.rejects(h.service.prepare({ callerId: caller, input }), expectedFailure);
     await assert.rejects(access(path.join(h.root, "intake", "state.json")), { code: "ENOENT" });
   }
 });
 
 test("custody-backed submit rereads actual source and rejects altered metadata/provenance before acknowledgement", async (t) => {
-  for (const mode of ["metadata", "source-digest", "source-reference", "provider"]) {
+  for (const [mode, expectedFailure] of [
+    ["metadata", { code: "workspace_intake_source_candidate_mismatch" }],
+    ["source-digest", { code: "workspace_intake_source_candidate_mismatch" }],
+    ["source-reference", { code: "workspace_intake_custody_source_invalid" }],
+    ["provider", { code: "workspace_intake_custody_source_mismatch" }],
+  ]) {
     const h = await harness(t);
     const preparation = await h.service.prepare({ callerId: caller,
       input: { target, repository_custody: { request_id: h.request.request_id, requested_record: record } } });
@@ -177,7 +188,7 @@ test("custody-backed submit rereads actual source and rejects altered metadata/p
     input.request = bindIntake(input.request, "request_digest");
     input.decision = bindIntake({ ...input.decision, request_ref: intakeReference(input.request, "request"),
       outcome: { ...input.decision.outcome, approved_record: input.request.requested_record } }, "decision_digest");
-    await assert.rejects(h.service.submit({ callerId: caller, input }));
+    await assert.rejects(h.service.submit({ callerId: caller, input }), expectedFailure);
     assert.equal(await h.store.get(input.request.request_id), null);
     assert.equal(await h.store.getCandidate(preparation.source_candidate.source.ref), null);
   }

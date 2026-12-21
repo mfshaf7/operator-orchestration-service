@@ -118,5 +118,5 @@ test("Selected registration status binds a finite name batch and cannot confuse 
     const value = structuredClone(body); mutate(value);
     await assert.rejects(harness(value).client.lookup(names), /invalid binding/);
   }
-  await assert.rejects(harness({}, { status: 503 }).client.lookup(names));
+  await assert.rejects(harness({}, { status: 503 }).client.lookup(names), { code: "instance_records_unavailable" });
 });

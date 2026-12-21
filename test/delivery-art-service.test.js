@@ -2103,32 +2103,50 @@ test("only a verified original v3 plan can explain archived development detail",
     plan.scope_fingerprint = architectureScopeFingerprint(plan);
     return durableEnvelope(plan, artifactContentDigest(plan), "read");
   }
-  async function resolve(envelope, runtimeProfile = "dev-integration") {
+  function readers(envelope, runtimeProfile = "dev-integration") {
     const { service, registry } = createHarness({ runtimeProfile });
     const reference = sourceArtifactReference(envelope.artifact);
     registry.records.set(reference.digest, envelope);
-    await assert.rejects(service.resolveArtifact({ reference }), { code: "delivery_art_dependency_invalid" });
-    return service.resolveClosedReviewArtifact({ reference });
+    return {
+      current: () => service.resolveArtifact({ reference }),
+      history: () => service.resolveClosedReviewArtifact({ reference }),
+    };
   }
+  const invalid = { code: "delivery_art_dependency_invalid" };
   const original = planEnvelope();
-  assert.deepEqual(await resolve(original), { archivedPlan: original.artifact.custody.uri });
-  await assert.rejects(resolve(original, "prod"));
+  const development = readers(original);
+  await assert.rejects(development.current(), invalid);
+  assert.deepEqual(await development.history(), { archivedPlan: original.artifact.custody.uri });
+  const production = readers(original, "prod");
+  await assert.rejects(production.current(), invalid);
+  await assert.rejects(production.history(), invalid);
   for (const change of [
     plan => { plan.architecture.evidence_receipt_handoffs[0].handoff_id = "handoff:partial"; },
     plan => { delete plan.architecture.evidence_receipt_handoffs[0].acceptance; },
     plan => { plan.schema_version = 6; },
     plan => { plan.architecture.work_item_execution_plan[0].start_after_work_item_ids = ["work-item-801"]; },
-  ]) await assert.rejects(resolve(planEnvelope(change)));
+  ]) {
+    const changed = readers(planEnvelope(change));
+    await assert.rejects(changed.current(), invalid);
+    await assert.rejects(changed.history(), invalid);
+  }
   for (const change of [
     response => { response.artifact.custody.persisted_at = "2026-09-30T09:10:07Z"; },
     response => { response.artifact.architecture.evidence_receipt_handoffs[0].consumer = "different"; },
     response => { response.custody_receipt.subject.artifact_id = "architecture-packet:delivery-999"; },
-    response => { delete response.custody_receipt; },
   ]) {
     const envelope = planEnvelope();
     change(envelope);
-    await assert.rejects(resolve(envelope));
+    const changed = readers(envelope);
+    await assert.rejects(changed.current(), invalid);
+    await assert.rejects(changed.history(), invalid);
   }
+  const missing = planEnvelope();
+  delete missing.custody_receipt;
+  const unbound = readers(missing);
+  const missingReceipt = { code: "delivery_art_dependency_binding_invalid" };
+  await assert.rejects(unbound.current(), missingReceipt);
+  await assert.rejects(unbound.history(), missingReceipt);
 });
 
 test("archived sessions require a matching review and never certify partial evidence", async () => {

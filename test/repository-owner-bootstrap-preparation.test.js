@@ -96,15 +96,18 @@ test("unauthorized callers and browser-supplied coordinates or file maps fail be
 });
 
 test("missing or mismatched custody and nonproposed or privileged authority fail before target source reads", async t => {
-  for (const changeAuthority of [
-    value => { value.classification = "retired"; }, value => { value.classification = "out-of-scope"; },
-    value => { value.inventory_posture = "active"; }, value => { value.source_bootstrap_eligible = false; },
-    value => { value.ordinary_source_eligible = true; }, value => { value.model_writes_allowed = true; },
-    value => { value.provider_repository = { ...value.provider_repository, provider_repository_id: "42" }; },
-    value => { value.custody_receipt_digest = `sha256:${"f".repeat(64)}`; },
+  for (const [changeAuthority, expectedFailure] of [
+    [value => { value.classification = "retired"; }, { code: "repository_owner_bootstrap_plan_invalid" }],
+    [value => { value.classification = "out-of-scope"; }, { code: "repository_owner_bootstrap_plan_invalid" }],
+    [value => { value.inventory_posture = "active"; }, { code: "repository_owner_bootstrap_plan_invalid" }],
+    [value => { value.source_bootstrap_eligible = false; }, { code: "repository_owner_bootstrap_plan_invalid" }],
+    [value => { value.ordinary_source_eligible = true; }, { code: "repository_owner_bootstrap_plan_invalid" }],
+    [value => { value.model_writes_allowed = true; }, { code: "repository_owner_bootstrap_plan_invalid" }],
+    [value => { value.provider_repository = { ...value.provider_repository, provider_repository_id: "42" }; }, { code: "repository_owner_bootstrap_preparation_invalid" }],
+    [value => { value.custody_receipt_digest = `sha256:${"f".repeat(64)}`; }, { code: "repository_owner_bootstrap_preparation_invalid" }],
   ]) {
     const h = await harness(t, { changeAuthority });
-    await assert.rejects(h.service.prepare({ callerId, operatorId, input: h.input }));
+    await assert.rejects(h.service.prepare({ callerId, operatorId, input: h.input }), expectedFailure);
     assert.ok(!h.calls.includes("source"));
   }
   const h = await harness(t, { readCustody: value => ({ ...value, request: { ...value.request, request_id: "another-request" } }) });
@@ -175,5 +178,5 @@ test("active verification loads the actual current plan and requires an exact re
   assert.equal(prepared.plan.requires_workflow_permission, false);
   assert.ok(prepared.plan.files.filter(file => file.action !== "unchanged").every(file => ["contracts/delivery-art-work-session/evidence-profile.json", "contracts/delivery-art-work-session/evidence-profile.schema.json", "contracts/delivery-art-work-session/source-bootstrap.json", "scripts/validate_owner.py"].includes(file.path)));
   await active.service.verify({ callerId, operatorId, preparation: prepared });
-  await assert.rejects(active.service.prepare({ callerId, operatorId, input: { ...change, with_ci: true } }));
+  await assert.rejects(active.service.prepare({ callerId, operatorId, input: { ...change, with_ci: true } }), { code: "repository_owner_bootstrap_preparation_invalid" });
 });

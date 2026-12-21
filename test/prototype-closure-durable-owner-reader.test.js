@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { artifactContentDigest } from "../src/delivery-art/contracts.js";
+import { createPrototypeImportSourceReader } from "../src/prototype-closure/import-source-reader.js";
 import { createPrototypeClosureDurableOwnerReader } from "../src/prototype-closure/durable-owner-reader.js";
 import { createPrototypeClosureOwnerReadbackService } from "../src/prototype-closure/owner-readback-service.js";
 import { createPrototypeClosureOwnerEvidenceReader } from "../src/prototype-closure/owner-evidence.js";
@@ -54,13 +55,21 @@ function fixture(change = () => {}) {
       assert.deepEqual(reference, { uri: review.custody.uri, digest: review.integrity.content_digest });
       state.checked.push("native-artifact"); return { artifact: review };
     } },
-    importSourceReader: { async inspectPrototypeImport({ providerRepository, mergeCommit, prototypeId, validateManifest }) {
-      assert.deepEqual(providerRepository, provider); assert.equal(mergeCommit, merge); assert.equal(prototypeId, "sample-tool");
-      validateManifest(manifest); state.checked.push("public-canonical-merge");
-      return { manifest, metadata_digest: `sha256:${"6".repeat(64)}`, regularFile(target) {
-        assert.ok(manifest.file_mappings.some(row => row.owner_path === target)); return state.target;
-      }, async recheckCurrent() { assert.equal(state.publicRecheck, true); state.checked.push("public-main-rechecked"); } };
-    } },
+    importSourceReader: createPrototypeImportSourceReader({
+      async inspectPrototypeImport(input) {
+        assert.deepEqual(input.provider_repository, provider);
+        assert.equal(input.merge_commit, merge);
+        assert.equal(input.prototype_id, "sample-tool");
+        assert.equal(input.owner_repo, "sample-app");
+        if (input.expected_main !== null) {
+          assert.equal(input.expected_main, merge);
+          state.checked.push("public-main-rechecked");
+          return { current_main: state.publicRecheck ? merge : "8".repeat(40) };
+        }
+        state.checked.push("public-canonical-merge");
+        return { current_main: merge, manifest_text: JSON.stringify(manifest), files: { "app/app.mjs": state.target } };
+      },
+    }),
     deliveryApplicationService: { async readAcceptedReceipt(input) {
       assert.deepEqual(input, { prototypeId: "sample-tool", packetRef, receiptRef, targetRef: "openproject://work_packages/900" });
       state.checked.push("accepted-delivery"); return accepted;
@@ -90,44 +99,56 @@ test("native finalized source packet independently proves owner acceptance and t
 test("already-owned has its own checked strategy, and transfer is denied for that import", async () => {
   const h = fixture(state => { state.manifest.transfer_strategy = "already-owned"; state.manifest.requested_custody = "shared-owner-repo"; });
   assert.equal((await h.reader.read({ ...h.lookup, field: "already_owned_source_proof_ref" })).observed_source_custody, "shared-owner-repo");
-  await assert.rejects(h.reader.read({ ...h.lookup, field: "source_transfer_receipt_ref" }));
+  await assert.rejects(h.reader.read({ ...h.lookup, field: "source_transfer_receipt_ref" }), { code: "prototype_closure_durable_owner_unproven" });
 });
 
 test("finalized custody, exact reviewed owner/operator/Delivery and source-import coverage are mandatory", async () => {
-  for (const mutate of [
-    s => { s.review.status = "merge-ready"; }, s => { s.review.custody.state = "local"; },
-    s => { s.review.custody.backend = "caller"; }, s => { s.review.operator.id = "operator:another"; },
-    s => { s.review.operator.decision_source = "ai-suggested"; }, s => { s.review.delivery_id = "delivery-901"; },
-    s => { s.review.landing_unit.evidence_kind = "open_pr"; },
-    s => { s.review.landing_unit.repos[0].merge_commit = null; },
-    s => { s.review.landing_unit.repos[0].changed_files = ["unrelated.md"]; },
-    s => { s.review.landing_unit.repos[0].pr_url = "https://github.com/foreign-org/sample-app/pull/2"; },
-    s => { s.review.landing_unit.repos.push({ ...s.review.landing_unit.repos[0] }); },
-    s => { s.manifest.owner_repo = "other-app"; }, s => { s.manifest.prototype_id = "other-tool"; },
-    s => { s.manifest.provider_repository = { ...s.manifest.provider_repository, provider_repository_id: "999" }; },
-    s => { s.manifest.accepted_delivery_target_receipt_ref = `oos://receipts/prototype-delivery-application/${"0".repeat(64)}`; },
-    s => { s.manifest.file_mappings[0].sha256 = `sha256:${"0".repeat(64)}`; },
-    s => { s.manifest.file_mappings[0].owner_path = "../outside"; },
-    s => { s.manifest.file_mappings.push({ ...s.manifest.file_mappings[0] }); },
-    s => { s.studio.files.push({ ...s.studio.files[0], source_path: "prototypes/sample-tool/omitted.mjs" }); },
-    s => { s.target.git_blob = "0".repeat(40); }, s => { s.target.git_mode = "120000"; }, s => { s.target.size++; },
-    s => { s.accepted.receipt.custody.state = "local"; }, s => { s.accepted.source.prototype_id = "another-tool"; },
-    s => { s.accepted.readiness.outcome = "deny"; }, s => { s.accepted.operator_decision.decision = "deny"; },
-    s => { s.publicRecheck = false; }, s => { s.changeAdmission = true; },
+  const unproven = { code: "prototype_closure_durable_owner_unproven", statusCode: 409 };
+  const badManifest = { code: "prototype_closure_contract_invalid", statusCode: 400 };
+  const unavailable = { code: "prototype_closure_owner_readback_unavailable", statusCode: 503 };
+  for (const [mutate, expected] of [
+    [s => { s.review.status = "merge-ready"; }, unproven],
+    [s => { s.review.custody.state = "local"; }, unproven],
+    [s => { s.review.custody.backend = "caller"; }, unproven],
+    [s => { s.review.operator.id = "operator:another"; }, unproven],
+    [s => { s.review.operator.decision_source = "ai-suggested"; }, unproven],
+    [s => { s.review.delivery_id = "delivery-901"; }, unproven],
+    [s => { s.review.landing_unit.evidence_kind = "open_pr"; }, unproven],
+    [s => { s.review.landing_unit.repos[0].merge_commit = null; }, unproven],
+    [s => { s.review.landing_unit.repos[0].changed_files = ["unrelated.md"]; }, unproven],
+    [s => { s.review.landing_unit.repos[0].pr_url = "https://github.com/foreign-org/sample-app/pull/2"; }, unproven],
+    [s => { s.review.landing_unit.repos.push({ ...s.review.landing_unit.repos[0] }); }, unproven],
+    [s => { s.manifest.owner_repo = "other-app"; }, unproven],
+    [s => { s.manifest.prototype_id = "other-tool"; }, unproven],
+    [s => { s.manifest.provider_repository = { ...s.manifest.provider_repository, provider_repository_id: "999" }; }, unproven],
+    [s => { s.manifest.accepted_delivery_target_receipt_ref = `oos://receipts/prototype-delivery-application/${"0".repeat(64)}`; }, unproven],
+    [s => { s.manifest.file_mappings[0].sha256 = `sha256:${"0".repeat(64)}`; }, unproven],
+    [s => { s.manifest.file_mappings[0].owner_path = "../outside"; }, badManifest],
+    [s => { s.manifest.file_mappings.push({ ...s.manifest.file_mappings[0] }); }, badManifest],
+    [s => { s.studio.files.push({ ...s.studio.files[0], source_path: "prototypes/sample-tool/omitted.mjs" }); }, unproven],
+    [s => { s.target.git_blob = "0".repeat(40); }, unproven],
+    [s => { s.target.git_mode = "120000"; }, unavailable],
+    [s => { s.target.size++; }, unproven],
+    [s => { s.accepted.receipt.custody.state = "local"; }, unproven],
+    [s => { s.accepted.source.prototype_id = "another-tool"; }, unproven],
+    [s => { s.accepted.readiness.outcome = "deny"; }, unproven],
+    [s => { s.accepted.operator_decision.decision = "deny"; }, unproven],
+    [s => { s.publicRecheck = false; }, unavailable],
+    [s => { s.changeAdmission = true; }, unproven],
   ]) {
     const h = fixture(mutate);
-    await assert.rejects(h.reader.read(h.lookup), undefined, mutate.toString());
+    await assert.rejects(h.reader.read(h.lookup), expected, mutate.toString());
   }
 });
 
 test("caller refs cannot masquerade as a packet and transfer discovery never scans other sessions", async () => {
   const h = fixture();
-  for (const input of [
-    { ...h.lookup, ref: "receipt://made-up/accepted" },
-    { ...h.lookup, subject_ref: "repo://foreign-org/sample-app" },
-    { ...h.lookup, operator_id: "unbound-caller" },
-    { ...h.lookup, field: "source_transfer_receipt_ref", ref: undefined, durable_owner_acceptance_ref: undefined },
-  ]) await assert.rejects(h.reader.read(input));
+  for (const [input, expectedFailure] of [
+    [{ ...h.lookup, ref: "receipt://made-up/accepted" }, { code: "prototype_closure_durable_owner_unproven", message: /exact native packet/ }],
+    [{ ...h.lookup, subject_ref: "repo://foreign-org/sample-app" }, { code: "prototype_closure_durable_owner_unproven", message: /active Inventory/ }],
+    [{ ...h.lookup, operator_id: "unbound-caller" }, { code: "prototype_closure_durable_owner_unproven", message: /finalized native/ }],
+    [{ ...h.lookup, field: "source_transfer_receipt_ref", ref: undefined, durable_owner_acceptance_ref: undefined }, { code: "prototype_closure_durable_owner_unproven", message: /exact native packet/ }],
+  ]) await assert.rejects(h.reader.read(input), expectedFailure);
 });
 
 test("normal owner readback emits exactly eight wire fields and direct owner evidence retains verified custody", async () => {

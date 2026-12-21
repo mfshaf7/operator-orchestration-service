@@ -40,14 +40,18 @@ test("composed Inventory supplies Delivery's exact current internal authority wi
 });
 
 test("Delivery never falls back to public authority when internal eligibility is unavailable or belongs to another installation", async t => {
-  for (const mode of ["unavailable", "foreign", "not-active"]) {
+  for (const [mode, expectedFailure] of [
+    ["unavailable", { code: "instance_records_unavailable" }],
+    ["foreign", { code: "instance_records_authority_invalid" }],
+    ["not-active", { code: "instance_records_authority_invalid" }],
+  ]) {
     const calls = [];
     const service = await runtime(t, async (url, init) => {
       calls.push({ url, init });
       if (mode === "unavailable") return Response.json({ error: "unavailable" }, { status: 503 });
       return Response.json(instanceSourceProof(mode === "foreign" ? { instanceId: "different-installation" } : { operation: "bootstrap" }));
     });
-    await assert.rejects(service.repositoryReadinessAuthority({ repoName: "canonical-project-key" }));
+    await assert.rejects(service.repositoryReadinessAuthority({ repoName: "canonical-project-key" }), expectedFailure);
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /source-authority\?operation=ordinary-source$/);
   }

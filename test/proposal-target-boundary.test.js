@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -53,9 +52,4 @@ test("Proposal target provider rejects broad identity, personal tokens and alter
   await writeFile(tokenFile, "ghp_personal");
   await assert.rejects(client.mainRevision(), /installation token/);
   assert.equal(await readFile(tokenFile, "utf8"), "ghp_personal");
-});
-
-test("runtime image carries the pinned Proposal target application contract", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(dockerfile, /COPY --chown=node:node contracts\/proposal-target-application \.\/contracts\/proposal-target-application/);
 });

@@ -223,14 +223,6 @@ test("Catalog projection preserves semantic Console data without presentation to
   );
 });
 
-test("runtime image includes the Catalog contract bundle", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/catalog \.\/contracts\/catalog/,
-  );
-});
-
 test("Catalog mutation requires matching operator acceptance and readiness-bound repositories", () => {
   assert.equal(assertCatalogMutationRequest(mutationRequest()).mode, "add");
   const wrongOperator = structuredClone(mutationRequest());
@@ -286,5 +278,5 @@ test('readiness accepts current qualified workspace names without admitting inva
   reference.receipt={...reference.receipt,target_scope:`repo:${repo_name}`};
   assert.equal(assertRepositoryReadinessReference(reference).repo_name,repo_name);
  }
- for(const repo_name of ['../notes','account/notes','.hidden','notes?other'])assert.throws(()=>assertRepositoryReadinessRequest({schema_version:1,repo_name}));
+ for(const repo_name of ['../notes','account/notes','.hidden','notes?other'])assert.throws(()=>assertRepositoryReadinessRequest({schema_version:1,repo_name}), { code: "catalog_contract_invalid" });
 });

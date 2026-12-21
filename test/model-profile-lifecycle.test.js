@@ -43,7 +43,11 @@ test('original submitted request recovers without contacting an unavailable poli
 });
 test('stale preparation, wrong operator and browser-injected policy never create or dispatch a request',async t=>{
  const f=await fixture(t);
- for(const args of [{...auth,operatorId:'operator:other',input:selection},{...auth,input:{...selection,command:'arbitrary'}},{...auth,input:{...selection,changes:{target_profile:{status:'active'}}}}])await assert.rejects(f.lifecycle.prepare(args));
+ for(const [args, expectedFailure] of [
+   [{...auth,operatorId:'operator:other',input:selection}, { code: "model_profile_request_operator_binding_invalid" }],
+   [{...auth,input:{...selection,command:'arbitrary'}}, { code: "model_profile_request_lifecycle_input_invalid" }],
+   [{...auth,input:{...selection,changes:{target_profile:{status:'active'}}}}, { code: "model_profile_request_lifecycle_input_invalid" }],
+ ])await assert.rejects(f.lifecycle.prepare(args), expectedFailure);
  await assert.rejects(f.lifecycle.submit({...auth,input:{...submission(selection),preparation_digest:'sha256:'+'b'.repeat(64)}}),e=>e.code==='model_profile_request_source_changed');
  assert.equal(f.calls.includes('admit'),false);assert.equal((await f.service.list({callerId:'console'})).requests.length,0);
 });
@@ -54,8 +58,8 @@ test('implementation controls require actual owner approval and cannot smuggle c
  const command=(revision,action)=>({schema_version:1,command_id:'command:'+action,request_id:requestId,expected_revision:revision,action,operator_id:auth.operatorId,issued_at:clock().toISOString(),reason:action==='approve'?'Explicit operator review.':null,decision_ref:null,requirements:[],revised_profile_intent:null,idempotency_key:'command:'+action});
  await f.service.command({...auth,requestId,input:command(2,'start-review')});await f.service.recordReview({...auth,requestId,input:command(3,'approve')});
  assert.equal((await f.lifecycle.operation({...auth,requestId,input:{action:'implement',expected_operation_digest:null}})).request_id,requestId);
- await assert.rejects(f.lifecycle.operation({...auth,requestId,input:{action:'implement',expected_operation_digest:null,caller_id:'platform'}}));
- await assert.rejects(f.lifecycle.operation({...auth,requestId,input:{action:'shell',expected_operation_digest:null}}));
+ await assert.rejects(f.lifecycle.operation({...auth,requestId,input:{action:'implement',expected_operation_digest:null,caller_id:'platform'}}), { code: "model_profile_request_lifecycle_input_invalid" });
+ await assert.rejects(f.lifecycle.operation({...auth,requestId,input:{action:'shell',expected_operation_digest:null}}), { code: "model_profile_request_lifecycle_input_invalid" });
 });
 
 test('reading unchanged amendment setup cannot submit or suspend a profile',async t=>{

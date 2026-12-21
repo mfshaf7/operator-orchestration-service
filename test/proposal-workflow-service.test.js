@@ -73,7 +73,15 @@ test("Repository resolution preserves accepted Disposition and survives canonica
   assert.equal(h.calls.filter(([name]) => name === "applyProposalWorkflowMutation").length, 1);
 });
 
-for (const failure of ["wrong-operator", "wrong-request", "stale-source", "changed-receipt", "denied", "unavailable", "injected-owner"]) {
+for (const [failure, expectedFailure] of [
+  ["wrong-operator", { code: "proposal_operator_binding_mismatch" }],
+  ["wrong-request", { code: "proposal_repository_request_mismatch" }],
+  ["stale-source", { code: "proposal_version_stale" }],
+  ["changed-receipt", { code: "proposal_repository_custody_not_proven" }],
+  ["denied", { code: "proposal_repository_custody_not_proven" }],
+  ["unavailable", { code: "proposal_repository_custody_unavailable" }],
+  ["injected-owner", { code: "proposal_contract_invalid" }],
+]) {
   test(`Repository resolution denies ${failure} before canonical mutation`, async () => {
     const resolution = repositoryResolution();
     const custody = successfulRepositoryCustody();
@@ -85,7 +93,7 @@ for (const failure of ["wrong-operator", "wrong-request", "stale-source", "chang
     if (failure === "injected-owner") resolution.resolved_owner = "repo:other";
     const h = createHarness({ currentRecord: pendingRepositoryRecord(),
       ...(failure !== "unavailable" ? { readRepositoryCustody: async () => custody } : {}) });
-    await assert.rejects(h.service.resolveRepositoryGate({ callerId: "governance-operations-console", proposalId: "idea-851", resolution }));
+    await assert.rejects(h.service.resolveRepositoryGate({ callerId: "governance-operations-console", proposalId: "idea-851", resolution }), expectedFailure);
     assert.equal(h.calls.filter(([name]) => name === "applyProposalWorkflowMutation").length, 0);
   });
 }

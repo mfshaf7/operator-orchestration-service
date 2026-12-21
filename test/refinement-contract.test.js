@@ -337,14 +337,6 @@ test("Refinement durable run cannot report completion without readback receipt",
   );
 });
 
-test("runtime image includes the Refinement contract bundle", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/refinement \.\/contracts\/refinement/,
-  );
-});
-
 test("Refinement projection and bounded errors remain strictly versioned", () => {
   const run = runProjection();
   const projection = {

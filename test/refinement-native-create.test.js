@@ -78,13 +78,26 @@ for (const type of ["Feature","User story","Defect","Task","PI Objective","Risk"
 
 for (const type of ["PI Objective","Task","Milestone"]) {
   test(`native ${type} rejects missing PI or Iteration before any work-package creation`, async () => {
-    for (const planning of [{},{targetPi:"PI-A"},{targetPi:"PI-A",iteration:"PI-B / Iteration 1"}]) {
-      const native = nativeCreate({type,parentPi:null});
-      await assert.rejects(native.service.createDeliveryWorkItem({callerId:"console",correlationId:"denied",parentWorkItemId:"work-item-38",type,subject:"Reviewed outcome",...planning}));
+    for (const [planning, expectedFailure] of [
+      [{}, /must carry Target PI/],
+      [{targetPi:"PI-A"}, /must also carry Iteration/],
+      [{targetPi:"PI-A",iteration:"PI-B / Iteration 1"}, /must align to Target PI/],
+    ]) {
+      const native = nativeCreate({ type, parentPi: type === "Task" && planning.targetPi ? "PI-A" : null });
+      await assert.rejects(native.service.createDeliveryWorkItem({callerId:"console",correlationId:"denied",parentWorkItemId:"work-item-38",type,subject:"Reviewed outcome",...planning}), expectedFailure);
       assert.equal(native.calls.some(call=>call.method==="POST" && call.path.endsWith("/work_packages")),false);
     }
   });
 }
+
+test("a Task with a valid iteration still needs a PI-committed parent story", async () => {
+  const native = nativeCreate({ type: "Task", parentPi: null });
+  await assert.rejects(native.service.createDeliveryWorkItem({
+    callerId: "console", correlationId: "denied", parentWorkItemId: "work-item-38",
+    type: "Task", subject: "Reviewed outcome", targetPi: "PI-A", iteration: "PI-A / Iteration 1",
+  }), /requires a PI-committed parent User story/);
+  assert.equal(native.calls.some(call => call.method === "POST" && call.path.endsWith("/work_packages")), false);
+});
 
 test("native inherited PI still requires Iteration and generic Feature commitment still requires coordinated planning", async () => {
   const feature = nativeCreate({type:"Feature",parentPi:"PI-A"});

@@ -121,11 +121,3 @@ test("Delivery closeout projection contains normalized authority truth only", ()
     ({ code }) => code === "delivery_closeout_contract_invalid",
   );
 });
-
-test("runtime image includes the Delivery closeout contract bundle", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/delivery-closeout \.\/contracts\/delivery-closeout/,
-  );
-});

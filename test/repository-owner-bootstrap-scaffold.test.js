@@ -118,14 +118,21 @@ test("an independently valid existing owner profile and guidance require no temp
 
 test("bootstrap refuses foreign profiles, nonproposed subjects, unsafe markers, unknown source and control overwrites", () => {
   const good = input();
+  assert.doesNotThrow(() => planSourceOwnerBootstrap(structuredClone(good)));
+  for (const [mutate, code] of [
+    [value => { value.profile.owner_repo = "another-owner"; }, "delivery_art_evidence_profile_mismatch"],
+    [value => { value.profile.commands[0].executable = "sh"; }, "delivery_art_evidence_profile_invalid"],
+  ]) {
+    const candidate = structuredClone(good);
+    mutate(candidate);
+    assert.throws(() => planSourceOwnerBootstrap(candidate), { code });
+  }
   for (const mutate of [
     value => { value.authority.classification = "out-of-scope"; },
     value => { value.authority.ordinary_source_eligible = true; },
     value => { value.authority.model_writes_allowed = true; },
     value => { value.authority.provider_repository.provider_repository_id = "9007199254740993"; },
     value => { value.authority.provider_repository.full_name = "../private"; },
-    value => { value.profile.owner_repo = "another-owner"; },
-    value => { value.profile.commands[0].executable = "sh"; },
     value => { value.applicationMarkers = ["../private"]; },
     value => { value.applicationMarkers = [".git/config"]; },
     value => { value.applicationMarkers = ["scripts/validate_owner.py"]; },
@@ -136,7 +143,7 @@ test("bootstrap refuses foreign profiles, nonproposed subjects, unsafe markers, 
   ]) {
     const candidate = structuredClone(good);
     mutate(candidate);
-    assert.throws(() => planSourceOwnerBootstrap(candidate));
+    assert.throws(() => planSourceOwnerBootstrap(candidate), { code: "repository_owner_bootstrap_plan_invalid" });
   }
 });
 

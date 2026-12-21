@@ -112,6 +112,12 @@ the hashes match. A dependency failure retains the original request for retry.
 
 ART #1109 uses a source-only conformance runner before Security activation:
 
+Run `npm ci` in the reviewed Console checkout first. The runner uses that
+checkout's dependencies to import the Console client. Studio examples are
+created in disposable Git clones. The source revision identifies the reviewed
+Studio commit. The test clone has a separate starting commit with the example.
+No real project needs to remain in a particular phase.
+
 ```bash
 npm run test:prototype-closure-conformance -- \
   --studio-root /home/mfshaf7/projects/workspace-prototype-studio \

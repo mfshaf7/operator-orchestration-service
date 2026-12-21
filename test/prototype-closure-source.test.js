@@ -1,18 +1,19 @@
+import { isolatedStudio, prototypeId } from "../test-fixtures/prototype-maturity/studio-source.js";
 import assert from "node:assert/strict";
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { closureDigest } from "../src/prototype-closure/contracts.js";
+import { closureDigest, closureManifest } from "../src/prototype-closure/contracts.js";
 import { createPrototypeClosureSourceClient } from "../src/prototype-closure/source-client.js";
 import { createPrototypeClosureBaselineOwnerReader, prototypeClosureBaselineReceiptRef } from "../src/prototype-closure/baseline-owner-reader.js";
 import { bindPrototypeMaturity, createPrototypeMaturityDecision, createPrototypeMaturityReceipt } from "../src/prototype-maturity/contracts.js";
 import { at, caller, commandFixture, readbackFixture, readinessFixture } from "../test-fixtures/prototype-maturity/fixture.js";
 
-const authorityRoot = process.env.OOS_PROTOTYPE_STUDIO_ROOT;
+const studioRoot = process.env.OOS_PROTOTYPE_STUDIO_ROOT;
 
-test("historical baseline readback accepts a pre-Closure Studio ancestor without weakening mutation reads", async (t) => {
+test("historical baseline readback verifies the receipt and preserves the original Unicode digest", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "prototype-closure-historical-baseline-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
@@ -79,22 +80,33 @@ test("historical baseline readback accepts a pre-Closure Studio ancestor without
     studioSourceClient: source,
   });
   await assert.rejects(wrongReader.read(lookup), { code: "prototype_closure_baseline_source_invalid" });
-  await assert.rejects(source.readAt(baselineRevision, "sample-tool"));
 });
 
-test("Prototype Studio accepts an exact retirement in an isolated clone", { skip: !authorityRoot }, async () => {
-  await access(path.join(authorityRoot, "scripts/prototype_closure.py"));
-  const revision = execFileSync("git", ["-C", authorityRoot, "rev-parse", "refs/remotes/origin/main"], { encoding: "utf8" }).trim();
+test("Studio limits pre-Closure reads to history and accepts an exact retirement on current source", { skip: !studioRoot }, async t => {
+  const { repo: authorityRoot, revision, git } = await isolatedStudio(t, studioRoot);
   const source = createPrototypeClosureSourceClient({
     authorityRoot,
     provider: { mainRevision: async () => revision },
   });
-  const current = await source.state("client-review-portal");
+  // This recorded baseline predates Closure. Both commits must really exist.
+  // A missing commit fails with 128 and must never satisfy this boundary check.
+  const historical = "f7c2b10bb9dd4981a66486decb289b89f633b8ca";
+  const minimum = closureManifest.source_authority.minimum_commit;
+  git("merge-base", "--is-ancestor", historical, minimum);
+  git("merge-base", "--is-ancestor", minimum, revision);
+  const before = await source.readBaselineAt(historical, "client-review-portal");
+  assert.equal(before.lifecycle, "baseline-approved");
+  assert.equal(before.source_revision, historical);
+  await assert.rejects(source.readAt(historical, "client-review-portal"), { code: 1 });
+  const after = await source.readAt(revision, prototypeId);
+  assert.equal(after.source_revision, revision);
+
+  const current = await source.state(prototypeId);
   const request = {
     schema_version: 2,
     artifact_type: "prototype-closure-request",
-    request_id: "prototype-closure-request:client-review-portal:retire-conformance",
-    prototype_id: "client-review-portal",
+    request_id: `prototype-closure-request:${prototypeId}:retire-conformance`,
+    prototype_id: prototypeId,
     action: "retire-incubation",
     expected_lifecycle: current.lifecycle,
     expected_source_revision: revision,
@@ -120,21 +132,21 @@ test("Prototype Studio accepts an exact retirement in an isolated clone", { skip
     binding_digest: closureDigest({ request_id: request.request_id, source_revision: revision }),
   };
   assert.equal(current.source_revision, revision);
-  assert.ok(["exploring", "candidate", "baseline-approved", "graduating"].includes(current.lifecycle));
+  assert.equal(current.lifecycle, "exploring");
   assert.equal(current.source_custody, "incubation-repo");
   const snapshot = await source.snapshot({ ...record, evaluation: { expected_record_digest: "unbound-in-source-client" } });
   assert.equal(snapshot.lifecycle, current.lifecycle);
   assert.equal(snapshot.source_custody, "incubation-repo");
   const studioState = JSON.parse(execFileSync("python3", [
     path.join(authorityRoot, "scripts/prototype_maturity.py"), "--repo-root", authorityRoot,
-    "state", "--prototype-id", "prototype:client-review-portal",
+    "state", "--prototype-id", `prototype:${prototypeId}`,
   ], { encoding: "utf8" }));
   // Maturity and Closure hash different producer contracts. Compare to the
   // native Closure-compatible ASCII digest, not Maturity's UTF-8 digest.
   const registry = JSON.parse(execFileSync("python3", ["-c",
     "import json,sys,yaml;print(json.dumps(yaml.safe_load(sys.stdin)))",
   ], { input: execFileSync("git", ["-C", authorityRoot, "show", `${revision}:prototypes.yaml`]), encoding: "utf8" }));
-  assert.equal(snapshot.record_digest, closureDigest(registry.prototypes.find(item => item.id === "client-review-portal"), { ascii: true }));
+  assert.equal(snapshot.record_digest, closureDigest(registry.prototypes.find(item => item.id === prototypeId), { ascii: true }));
   assert.equal(studioState.expected_state.lifecycle, current.lifecycle);
   assert.equal(current.record_digest, snapshot.record_digest);
   const prepared = await source.prepare(record);

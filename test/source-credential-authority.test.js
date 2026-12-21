@@ -398,12 +398,16 @@ test("source timestamps reject calendar rollover and unqualified expiry rather t
 test("receipt binds the exact command and rejects secret fields, native permission expansion and tampering", async t => {
   const f = fixture(t); const prepared = await f.prepare(); const input = command(prepared);
   assert.deepEqual(assertSourceCredentialReceipt(receipt(input), input), receipt(input));
-  for (const overrides of [{ token: "not-admitted" }, { repository_id: 987 }, { token_expires_at: "unknown" },
-    { permissions: { metadata: "read", contents: "write", pull_requests: "write", checks: "read", workflows: "write" } }]) {
-    assert.throws(() => assertSourceCredentialReceipt(receipt(input, overrides), input));
+  for (const [overrides, expectedFailure] of [
+    [{ token: "not-admitted" }, { code: "platform_source_credential_contract_invalid", message: /receipt must contain/ }],
+    [{ repository_id: 987 }, { code: "platform_source_credential_contract_invalid", message: /intent digest/ }],
+    [{ token_expires_at: "unknown" }, { code: "platform_source_credential_contract_invalid", message: /token_expires_at/ }],
+    [{ permissions: { metadata: "read", contents: "write", pull_requests: "write", checks: "read", workflows: "write" } }, { code: "platform_source_credential_contract_invalid", message: /permissions must contain/ }],
+  ]) {
+    assert.throws(() => assertSourceCredentialReceipt(receipt(input, overrides), input), expectedFailure);
   }
   const invalid = receipt(input); invalid.branch = "topic/tampered";
-  assert.throws(() => assertSourceCredentialReceipt(invalid, input));
+  assert.throws(() => assertSourceCredentialReceipt(invalid, input), { code: "platform_source_credential_contract_invalid" });
   const another = command(prepared, "agent-source.issue", null, "another-command");
   assert.throws(() => assertSourceCredentialReceipt(receipt(input), another), { code: "platform_source_credential_binding_mismatch" });
 });
@@ -601,11 +605,11 @@ test("bootstrap credential dispatcher is separate from closed ordinary Delivery/
   assert.equal(input.source_intent.purpose, "trusted-owner-bootstrap");
   assert.equal(input.source_intent.subject.kind, "repository-bootstrap");
   assert.deepEqual(normalizeSourceCredentialOperationInput(input), input);
-  assert.throws(() => normalizeSourceCredentialInput(input));
+  assert.throws(() => normalizeSourceCredentialInput(input), { code: "platform_source_credential_contract_invalid" });
   const approved = command(prepared);
   const value = receipt(approved, { purpose: "trusted-owner-bootstrap" });
   assert.deepEqual(assertSourceCredentialOperationReceipt(value, approved), value);
-  assert.throws(() => assertSourceCredentialReceipt(value, approved));
+  assert.throws(() => assertSourceCredentialReceipt(value, approved), { code: "platform_source_credential_contract_invalid" });
   await assert.rejects(f.lease(prepared.intent_id), { code: "platform_source_approval_required" });
 });
 
@@ -640,7 +644,7 @@ test("bootstrap receipt cannot claim workflow permission without the separate se
   const prepared = await f.prepare(bootstrapPreparation());
   const input = command(prepared);
   assert.throws(() => assertSourceCredentialOperationReceipt(receipt(input, { purpose: "trusted-owner-bootstrap",
-    permissions: { metadata: "read", contents: "write", pull_requests: "write", checks: "read", workflows: "write" } }), input));
+    permissions: { metadata: "read", contents: "write", pull_requests: "write", checks: "read", workflows: "write" } }), input), { code: "platform_source_credential_contract_invalid" });
   const altered = structuredClone(prepared);
   altered.source_intent.subject.allowed_paths.push(".github/workflows/validate.yaml");
   assert.throws(() => command(altered), { code: "platform_source_bootstrap_contract_invalid" });

@@ -17,20 +17,33 @@ test('workflow setup and admitted context build one native submitted request wit
 });
 test('caller, setup version, workflow and environment are checked before context admission',async()=>{
  const f=await fixture();try{
- for(const value of [{...auth,operatorId:'operator:other',input},{...auth,input:{...input,workflow_id:'unknown/work'}},{...auth,input:{...input,setup_digest:'sha256:'+'b'.repeat(64)}},{...auth,input:{...input,requested_environment:'prod'}},{...auth,input:{...input,registered_callers:[{caller_id:'smuggled',owner_repo:'service'}]}}])await assert.rejects(f.preparation.submit(value));
+ for(const [value, expectedFailure] of [
+   [{...auth,operatorId:'operator:other',input}, { code: "model_profile_request_operator_binding_invalid" }],
+   [{...auth,input:{...input,workflow_id:'unknown/work'}}, { code: "model_profile_request_workflow_setup_missing" }],
+   [{...auth,input:{...input,setup_digest:'sha256:'+'b'.repeat(64)}}, { code: "model_profile_request_workflow_setup_changed" }],
+   [{...auth,input:{...input,requested_environment:'prod'}}, { code: "model_profile_request_environment_not_available" }],
+   [{...auth,input:{...input,registered_callers:[{caller_id:'smuggled',owner_repo:'service'}]}}, { code: "model_profile_request_contract_invalid" }],
+ ])await assert.rejects(f.preparation.submit(value), expectedFailure);
  assert.equal(f.calls.length,0);assert.equal((await f.service.list({callerId:auth.callerId})).requests.length,0);
  }finally{await f.close();}
 });
 test('failed or unsafe context admission does not create a profile request',async()=>{
- for(const options of [{fail:true},{raw:true},{projection:'allowed-raw'},{projection:'unknown'},{unsafe:true},{ownerFail:true}]){const f=await fixture(options);try{await assert.rejects(f.preparation.submit({...auth,input}));assert.equal((await f.service.list({callerId:auth.callerId})).requests.length,0);}finally{await f.close();}}
+ for(const [options, expectedFailure] of [
+   [{fail:true}, { code: "model_profile_request_context_preparation_unavailable" }],
+   [{raw:true}, { code: "model_profile_request_context_preparation_unverified" }],
+   [{projection:'allowed-raw'}, { code: "model_profile_request_context_preparation_unverified" }],
+   [{projection:'unknown'}, { code: "model_profile_request_context_preparation_unverified" }],
+   [{unsafe:true}, { code: "model_profile_request_context_preparation_unverified" }],
+   [{ownerFail:true}, { code: "model_profile_request_workflow_setup_unavailable" }],
+ ]){const f=await fixture(options);try{await assert.rejects(f.preparation.submit({...auth,input}), expectedFailure);assert.equal((await f.service.list({callerId:auth.callerId})).requests.length,0);}finally{await f.close();}}
 });
 test('concurrent original submissions retain one native request and history',async()=>{
  const f=await fixture();try{const first=await Promise.allSettled([f.preparation.submit({...auth,input}),f.preparation.submit({...auth,input})]);assert.ok(first.some(x=>x.status==='fulfilled'));const result=await f.preparation.submit({...auth,input});assert.equal(result.history.length,2);assert.equal((await f.service.list({callerId:auth.callerId})).requests.length,1);}finally{await f.close();}
 });
 test('rules retain native length and total limits before context effects',async()=>{
  const f=await fixture();try{
- await assert.rejects(f.preparation.submit({...auth,input:{...input,additional_expectations:['x'.repeat(501)]}}));
- await assert.rejects(f.preparation.submit({...auth,input:{...input,additional_expectations:Array.from({length:19},(_,i)=>'Rule '+i)}}));assert.equal(f.calls.length,0);
+ await assert.rejects(f.preparation.submit({...auth,input:{...input,additional_expectations:['x'.repeat(501)]}}), { code: "model_profile_request_contract_invalid" });
+ await assert.rejects(f.preparation.submit({...auth,input:{...input,additional_expectations:Array.from({length:19},(_,i)=>'Rule '+i)}}), { code: "model_profile_request_expectations_limit" });assert.equal(f.calls.length,0);
  const result=await f.preparation.submit({...auth,input:{...input,additional_expectations:Array.from({length:18},(_,i)=>'Rule '+i)}});assert.equal(result.request.profile_intent.operational_expectations.length,20);
  }finally{await f.close();}
 });

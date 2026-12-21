@@ -332,10 +332,10 @@ test("provider success remains historical and rejects future or unbounded eviden
       observed_model_digest: null, last_success: { kind: "verification", at: new Date(start - 1000000).toISOString(), reference: "sha256:" + "b".repeat(64) } }] };
   assert.deepEqual(assertProviderHealth(health, snapshot), health);
   health.models[0].last_success.at = new Date(start + 1).toISOString();
-  assert.throws(() => assertProviderHealth(health, snapshot));
+  assert.throws(() => assertProviderHealth(health, snapshot), { code: "model_operations_owner_response_invalid" });
   health.models[0].last_success.at = new Date(start - 1).toISOString();
   health.models[0].last_success.account = "never forward";
-  assert.throws(() => assertProviderHealth(health, snapshot));
+  assert.throws(() => assertProviderHealth(health, snapshot), { code: "model_operations_owner_response_invalid" });
 });
 
 test("permission-profile assignment has an exact operation receipt and consistent catalog/configuration readback",async t=>{
@@ -350,7 +350,7 @@ test("permission-profile assignment has an exact operation receipt and consisten
  await assert.rejects(service.create({...identity,input:request('test:permission-injected',{action:'profile.assign',input:{capability_id:'profile',profile_id:'restricted',caller_id:'unreviewed'}})}),e=>e.statusCode===400);
  const selection={revision:1,configuration_digest:'sha256:'+'a'.repeat(64),task:'profile/task',policy_profile_id:'restricted',selection_ref:'ai-routing-selection:'+'b'.repeat(64),attempts:[{backend_id:'local',model:'sample',effort:null,outcome:'suggestion-produced'}]};
  assert.equal(selectionEvidence({effective_selection:selection,output:{}},{profileId:'profile',taskKind:'task'}).effective_selection.policy_profile_id,'restricted');
- assert.throws(()=>selectionEvidence({effective_selection:{...selection,policy_profile_id:'not valid / input'},output:{}},{profileId:'profile',taskKind:'task'}));
+ assert.throws(()=>selectionEvidence({effective_selection:{...selection,policy_profile_id:'not valid / input'},output:{}},{profileId:'profile',taskKind:'task'}), { code: "governed_ai_selection_invalid" });
 });
 
 test("routing readback is retained only for the exact owner revision and digest", async t => {

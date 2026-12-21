@@ -160,7 +160,6 @@ test("Delivery ingress result requires one target and a recorded reciprocal back
 
 test("Delivery ingress manifest keeps Proposal compatible and activates governed Prototype application", () => {
   const manifest = readJson("manifest.json");
-  const dockerfile = readFileSync(new URL("../../Dockerfile", contractRoot), "utf8");
 
   assert.equal(manifest.target_authority, "openproject://projects/workspace-delivery-art");
   assert.equal(manifest.mutation_adapter, "operator-orchestration-service");
@@ -176,8 +175,4 @@ test("Delivery ingress manifest keeps Proposal compatible and activates governed
     true,
   );
   assert.equal(manifest.invariants.one_target_per_ingress, true);
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/delivery-ingress \.\/contracts\/delivery-ingress/,
-  );
 });

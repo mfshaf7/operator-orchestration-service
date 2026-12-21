@@ -778,7 +778,7 @@ test("configured-path preflight is read-only, deterministic, and reused by work 
     missingDecision.configured_path.blockers[0].code,
     "landing-unit-decision-required",
   );
-  await assert.rejects(stat(harness.store.decisionPath("work-item-963")));
+  await assert.rejects(stat(harness.store.decisionPath("work-item-963")), { code: "ENOENT" });
   assert.equal(harness.store.readByAlias("work-item-963"), null);
   assert.equal(harness.configuredPathReads(), 0);
 
@@ -1172,7 +1172,7 @@ test("configured-path blockers expose exact authority and remediation without so
     assert.equal(blocker.next_action.code, scenario.code, scenario.code);
     assert.equal(Object.keys(blocker.next_action.inputs).length > 0, true);
     assert.equal(harness.store.readByAlias("work-item-963"), null);
-    await assert.rejects(stat(harness.store.decisionPath("work-item-963")));
+    await assert.rejects(stat(harness.store.decisionPath("work-item-963")), { code: "ENOENT" });
   }
 });
 
@@ -3447,7 +3447,7 @@ test("a dependency-blocked item cannot draft an unbound work session", async () 
     "delivery_art_work_session_target_blocked",
   );
   assert.equal(harness.store.readByAlias("work-item-965"), null);
-  await assert.rejects(stat(harness.store.decisionPath("work-item-965")));
+  await assert.rejects(stat(harness.store.decisionPath("work-item-965")), { code: "ENOENT" });
 });
 
 test("work start rejects dependency-blocked scope unless durable architecture proves it internal", async () => {

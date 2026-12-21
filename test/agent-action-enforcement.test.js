@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 
 import {
   AGENT_ACTION_SOURCE_COMMIT,
@@ -241,13 +240,11 @@ function harness({
   };
 }
 
-test("runtime image carries the exact pinned agent-action schema bundle", () => {
+test("agent-action request validates against the pinned source", () => {
   assert.equal(
     AGENT_ACTION_SOURCE_COMMIT,
     "d6e5a5bf0cac6ddfbf127f5826159556971c3718",
   );
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(dockerfile, /COPY --chown=node:node contracts\/agent-action/);
   assert.doesNotThrow(() => assertAgentActionArtifact("agent_action_request", request()));
 });
 

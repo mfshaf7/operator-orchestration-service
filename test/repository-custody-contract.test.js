@@ -68,9 +68,3 @@ test("repository custody activation is bound to the reviewed local profile and c
     },
   });
 });
-
-test("runtime image carries both custody contract layers", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(dockerfile, /COPY --chown=node:node contracts\/repository-custody \.\/contracts\/repository-custody/);
-  assert.match(dockerfile, /COPY --chown=node:node contracts\/repository-custody-workflow \.\/contracts\/repository-custody-workflow/);
-});

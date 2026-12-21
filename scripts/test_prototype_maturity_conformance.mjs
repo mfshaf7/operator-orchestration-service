@@ -1,3 +1,4 @@
+import { prototypeId, seedStudioExample } from "../test-fixtures/prototype-maturity/studio-source.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -110,7 +111,7 @@ const consoleReadModel = await import(
 
 const root = await mkdtemp(path.join(tmpdir(), "prototype-maturity-conformance-"));
 const repo = path.join(root, "workspace-prototype-studio");
-const initialRevision = dependencyRevisions.workspace_prototype_studio;
+const authorityRevision = dependencyRevisions.workspace_prototype_studio;
 const scenarios = [];
 
 function pass(name, ...caseIds) {
@@ -269,7 +270,7 @@ function reviewedPreparation(state, transition) {
 function consoleIntent(state, transition, sequence, decision, blocker = null) {
   const baseline = transition === "baseline-promotion";
   const evidenceRefs = baseline
-    ? ["record://prototype-maturity/client-review-portal/candidate"]
+    ? [`record://prototype-maturity/${prototypeId}/candidate`]
     : [];
   return {
     accepted_at: at,
@@ -306,11 +307,11 @@ function consoleIntent(state, transition, sequence, decision, blocker = null) {
       blocker,
       evidence_refs: evidenceRefs,
       excluded_scope: ["Delivery and runtime authority"],
-      landing_receipt_ref: "record://prototype-landings/client-review-portal",
+      landing_receipt_ref: `record://prototype-landings/${prototypeId}`,
       owner_ref: "workspace-prototype-studio",
-      source_ref: "repo://workspace-prototype-studio/docs/prototypes/client-review-portal/brief.md",
+      source_ref: `repo://workspace-prototype-studio/docs/prototypes/${prototypeId}/brief.md`,
     },
-    request_id: `prototype-maturity-request:client-review-portal:${sequence}`,
+    request_id: `prototype-maturity-request:${prototypeId}:${sequence}`,
     reviewed_preparation: reviewedPreparation(state, transition),
   };
 }
@@ -352,8 +353,9 @@ try {
   execFileSync("git", ["clone", "--shared", authorityRoot, repo], { stdio: "pipe" });
   git(repo, "config", "user.name", "Prototype Maturity Conformance");
   git(repo, "config", "user.email", "prototype-maturity@example.invalid");
-  git(repo, "checkout", "-B", "main", initialRevision);
-  git(repo, "update-ref", "refs/remotes/origin/main", initialRevision);
+  git(repo, "checkout", "-B", "main", authorityRevision);
+  git(repo, "update-ref", "refs/remotes/origin/main", authorityRevision);
+  const initialRevision = await seedStudioExample(repo, git);
 
   const provider = localReviewProvider();
   const sourceClient = createPrototypeMaturitySourceClient({
@@ -363,7 +365,7 @@ try {
   });
   const readinessClient = createReadinessClient();
 
-  const blockedState = await sourceClient.state("prototype:client-review-portal");
+  const blockedState = await sourceClient.state(`prototype:${prototypeId}`);
   const blocked = commandFor(
     blockedState,
     "candidate-promotion",
@@ -371,7 +373,7 @@ try {
     "promote-candidate",
   );
   blocked.command.request.inputs.source_refs[1] =
-    "repo://workspace-prototype-studio/docs/prototypes/client-review-portal/missing.md";
+    `repo://workspace-prototype-studio/docs/prototypes/${prototypeId}/missing.md`;
   blocked.command.request = bindPrototypeMaturity(blocked.command.request, "request_digest");
   blocked.command.packet.request_ref = {
     id: blocked.command.request.request_id,
@@ -393,7 +395,7 @@ try {
   assert.equal(blockedResult.decision, null);
   pass("actual WGCF policy blocks unresolved evidence without source mutation", CASES.negative);
 
-  const returnState = await sourceClient.state("prototype:client-review-portal");
+  const returnState = await sourceClient.state(`prototype:${prototypeId}`);
   const blocker = {
     issue_ref: "openproject://work_packages/1100",
     owner_ref: "workspace-prototype-studio",
@@ -425,7 +427,7 @@ try {
   assert.equal(git(repo, "rev-parse", "refs/remotes/origin/main"), initialRevision);
   pass("block decision returns actionable evidence and preserves authority", CASES.positive, CASES.gitPositive);
 
-  const staleState = await sourceClient.state("prototype:client-review-portal");
+  const staleState = await sourceClient.state(`prototype:${prototypeId}`);
   const stale = commandFor(staleState, "candidate-promotion", 3, "promote-candidate");
   const staleService = serviceFor(
     path.join(root, "stale-state"),
@@ -454,7 +456,7 @@ try {
   git(repo, "update-ref", "refs/remotes/origin/main", initialRevision);
   pass("stale authority is rejected before canonical mutation", CASES.negative, CASES.gitNegative);
 
-  const cancelState = await sourceClient.state("prototype:client-review-portal");
+  const cancelState = await sourceClient.state(`prototype:${prototypeId}`);
   const cancelled = commandFor(cancelState, "candidate-promotion", 4, "promote-candidate");
   const cancelService = serviceFor(
     path.join(root, "cancel-state"),
@@ -479,7 +481,7 @@ try {
   assert.equal(git(repo, "rev-parse", "refs/remotes/origin/main"), initialRevision);
   pass("review cancellation rolls back without a terminal success receipt", CASES.negative, CASES.gitNegative);
 
-  const candidateState = await sourceClient.state("prototype:client-review-portal");
+  const candidateState = await sourceClient.state(`prototype:${prototypeId}`);
   const candidate = commandFor(
     candidateState,
     "candidate-promotion",
@@ -595,7 +597,7 @@ try {
   );
   pass("readback mismatch fails closed and exact retry emits one stable candidate receipt", CASES.positive, CASES.negative, CASES.gitPositive, CASES.gitNegative);
 
-  const baselineState = await sourceClient.state("prototype:client-review-portal");
+  const baselineState = await sourceClient.state(`prototype:${prototypeId}`);
   assert.equal(baselineState.expected_state.lifecycle, "candidate");
   const baseline = commandFor(
     baselineState,
@@ -631,16 +633,16 @@ try {
   assert.ok(fixtureRecordTemplate);
   const fixtureRecord = {
     ...structuredClone(fixtureRecordTemplate),
-    id: "prototype-client-review-portal",
+    id: `prototype-${prototypeId}`,
     name: "Client Review Portal",
     preview: {
       ...fixtureRecordTemplate.preview,
-      lastProofRef: "record://prototype-preview/client-review-portal/proof",
+      lastProofRef: `record://prototype-preview/${prototypeId}/proof`,
       proofState: "proof-ready",
     },
-    sourcePath: "docs/prototypes/client-review-portal",
+    sourcePath: `docs/prototypes/${prototypeId}`,
     sourceRef:
-      "repo://workspace-prototype-studio/docs/prototypes/client-review-portal/brief.md",
+      `repo://workspace-prototype-studio/docs/prototypes/${prototypeId}/brief.md`,
   };
   const projectedCandidate = consoleProjection.projectPrototypeMaturity({
     projection: {
@@ -664,7 +666,7 @@ try {
   assert.equal(projectedBaseline.lifecycle, "baseline-approved");
   pass("Console projection advances only from validated terminal authority", CASES.positive);
 
-  assert.equal(exactOriginMain(authorityRoot), initialRevision);
+  assert.equal(exactOriginMain(authorityRoot), authorityRevision);
   const architectureCases = [
     { fidelity: "sandbox-runtime", id: CASES.positive },
     { fidelity: "sandbox-runtime", id: CASES.negative },
@@ -697,7 +699,7 @@ try {
       },
       canonical_authority: {
         repo: "workspace-prototype-studio",
-        revision_before: initialRevision,
+        revision_before: authorityRevision,
         revision_after: exactOriginMain(authorityRoot),
         unchanged: true,
       },

@@ -121,7 +121,7 @@ for (const internal of [false, true]) test(`${internal ? "internally registered"
   const beforeCapture = git(repoRoot, ["worktree", "list", "--porcelain"]);
   await assert.rejects(adapter.captureRealizationContext(session), { code: "delivery_art_source_realization_worktree_missing" });
   assert.equal(git(repoRoot, ["worktree", "list", "--porcelain"]), beforeCapture);
-  assert.throws(() => git(repoRoot, ["show-ref", "--verify", `refs/heads/${session.landing_unit.branch}`]));
+  assert.equal(git(repoRoot, ["for-each-ref", "--format=%(refname)", `refs/heads/${session.landing_unit.branch}`]), "");
   await adapter.ensureOwnedWorktree(session);
   const context = await adapter.captureRealizationContext(session);
   assert.equal(context.clean, true);
@@ -785,7 +785,11 @@ test("Technical Plan reads default branch, exact activation values and raw docum
   assert.notEqual(head, revision);
   assert.deepEqual(await source.readTechnicalPlanSource({ ...pinned, kind: "revision" }),
     { repo: "sample", base_ref: "origin/primary", commit: revision });
-  await assert.rejects(source.readTechnicalPlanSource({ ...pinned, kind: "revision", revision: "f".repeat(40) }));
+  await assert.rejects(source.readTechnicalPlanSource({ ...pinned, kind: "revision", revision: "f".repeat(40) }), /merge-base --is-ancestor/);
+  const unmerged = git(repo, ["commit-tree", head + "^{tree}", "-p", head, "-m", "Unmerged change"]);
+  assert.equal(git(repo, ["cat-file", "-t", unmerged]), "commit");
+  await assert.rejects(source.readTechnicalPlanSource({ ...pinned, kind: "revision", revision: unmerged }),
+    /merge-base --is-ancestor/);
   await writeFile(path.join(repo, "config/runtime.yaml"), "runtime:\n  enabled: true\n");
   const before = git(repo, ["status", "--porcelain"]);
   assert.deepEqual(await source.readTechnicalPlanSource({ ...pinned, kind: "activation",
