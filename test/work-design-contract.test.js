@@ -304,11 +304,3 @@ test("Work Design errors remain bounded and auditable", () => {
     ({ code }) => code === "work_design_contract_invalid",
   );
 });
-
-test("runtime image includes the Work Design contract bundle", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/work-design \.\/contracts\/work-design/,
-  );
-});

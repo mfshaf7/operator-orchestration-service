@@ -11,7 +11,7 @@ function gate({ready=true,proof={provider_repository:binding},lookup=current}={}
   custodyService:{async lookup(){calls.push('provider-readback');return lookup;}},
  })};
 }
-test('unonboarded repository blocks before any source or provider access',async()=>{const g=gate({ready:false});await assert.rejects(g.run(input));assert.deepEqual(g.calls,['readiness']);});
+test('unonboarded repository blocks before any source or provider access',async()=>{const g=gate({ready:false});await assert.rejects(g.run(input), /not ready/);assert.deepEqual(g.calls,['readiness']);});
 test('ready internal Delivery does not export metadata to Studio or read source',async()=>{const g=gate();await g.run({...input,target:'delivery'});assert.deepEqual(g.calls,['readiness']);});
 test('native public Prototype requires exact current provider identity and visibility',async()=>{const g=gate();await g.run(input);assert.deepEqual(g.calls,['readiness','source-authority','provider-readback']);});
 for(const change of [{visibility:'private'},{visibility:'internal'},{visibility:'unknown'},{provider_repository_id:'999'},{provider_lifecycle_state:'archived'}])test(`Prototype export denied: ${JSON.stringify(change)}`,async()=>{const g=gate({lookup:{...current,...change}});await assert.rejects(g.run(input),{code:'proposal_repository_route_unavailable'});});

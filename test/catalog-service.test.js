@@ -310,6 +310,7 @@ function service({
   mutateResult = result(),
   readinessError = null,
   readinessIssueError = null,
+  issueReadiness = binding,
   repositoryAuthorityError = null,
 } = {}) {
   const calls = [];
@@ -332,7 +333,7 @@ function service({
         async issueCurrent(authority) {
           calls.push({ operation: "readiness-issue", authority });
           if (readinessIssueError) throw readinessIssueError;
-          return binding();
+          return issueReadiness();
         },
         async verifyCurrent(reference) {
           calls.push({ operation: "readiness", reference });
@@ -369,20 +370,30 @@ test("Catalog prepares first-use repository readiness from current inventory aut
 });
 
 test("Catalog readiness preparation is replay-safe and returns the same WGCF reference", async () => {
-  const target = service();
+  let current = binding();
+  const target = service({ issueReadiness: () => structuredClone(current) });
   const input = {
     callerId: "governance-operations-console",
     correlationId: "correlation-readiness-1",
     request: { schema_version: 1, repo_name: "operator-orchestration-service" },
   };
-  assert.deepEqual(
-    await target.instance.prepareRepositoryReadiness(input),
-    await target.instance.prepareRepositoryReadiness(input),
-  );
-  assert.equal(
-    target.calls.filter((call) => call.operation === "readiness-issue").length,
-    2,
-  );
+  const prepare = () => target.instance.prepareRepositoryReadiness(input);
+  const first = await prepare();
+  assert.deepEqual(first.repository_readiness_reference, binding());
+  assert.deepEqual(await prepare(), first);
+
+  current = binding();
+  current.receipt = {
+    ...current.receipt,
+    receipt_id: "repository-readiness-receipt:abcdef1234567890abcdef12",
+    uri: `wgcf://receipts/repository-readiness/repository-readiness-receipt-abcdef1234567890abcdef12-${"c".repeat(64)}.json`,
+    digest: `sha256:${"c".repeat(64)}`,
+    generation: 2,
+  };
+  assert.deepEqual((await prepare()).repository_readiness_reference, current);
+  assert.deepEqual(first.repository_readiness_reference, binding());
+  assert.equal(target.calls.filter(call => call.operation === "readiness-issue").length, 3);
+  assert.equal(target.calls.some(call => call.operation === "mutate"), false);
 });
 
 test("Catalog readiness preparation rejects inactive repositories before WGCF", async () => {

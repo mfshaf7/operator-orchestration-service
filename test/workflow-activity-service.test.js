@@ -254,14 +254,6 @@ test("inactive canonical owners remain explicit instead of projecting empty fres
   ]);
 });
 
-test("runtime image carries the Workflow Activity contract bundle", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/workflow-activity \.\/contracts\/workflow-activity/,
-  );
-});
-
 test("activity traverses all transition pages, binds positions and applies time before paging", async () => {
   const rows = Array.from({length: 101}, (_, i) => ({
     revision: {event_sequence: 1, source_revision: "revision:"+i},
@@ -330,7 +322,7 @@ test("recent summaries defer evidence and an exact read preserves it", async () 
   assert.equal(validatePage(detail), true, JSON.stringify(validatePage.errors));
   assert.deepEqual(detail.events.map(row => row.evidence_refs), [["receipt:1"]]);
   assert.equal((await service.list({ filters: { eventId: "gone" } })).events.length, 0);
-  await assert.rejects(service.list({ filters: { eventId: "" } }));
+  await assert.rejects(service.list({ filters: { eventId: "" } }), { code: "workflow_activity_filter_invalid" });
 });
 
 test("candidate windows advance over nonmatches, preserve receipts and bind their exact selection", async () => {

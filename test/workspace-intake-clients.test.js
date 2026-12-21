@@ -24,7 +24,7 @@ test("WGCF issue/readback binds durable digest and configured issuer", async () 
       if (fault === "digest") body.receipt.outcome = "denied";
       return new Response(JSON.stringify(body), { status: 200 });
     } });
-    if (fault) await assert.rejects(client.evaluate(evaluation));
+    if (fault) await assert.rejects(client.evaluate(evaluation), fault === "digest" ? { code: "workspace_intake_contract_invalid" } : { code: "workspace_intake_readiness_mismatch" });
     else {
       assert.equal((await client.evaluate(evaluation)).ledger.state, "durable");
       assert.equal(calls.length, 2);
@@ -39,7 +39,7 @@ test("GitHub boundary rejects broad identity, PAT, wrong host and wrong canonica
   const tokenFile = path.join(root, "token");
   await writeFile(tokenFile, "ghs_test", { mode: 0o600 });
   const options = { owner: "example", repositoryId: "123", tokenFile };
-  assert.throws(() => createWorkspaceIntakeGitHubClient({ ...options, apiBaseUrl: "https://other.invalid" }));
+  assert.throws(() => createWorkspaceIntakeGitHubClient({ ...options, apiBaseUrl: "https://other.invalid" }), { code: "workspace_intake_provider_destination_invalid" });
   let broad = true;
   let conclusion = "success";
   const client = createWorkspaceIntakeGitHubClient({ ...options, fetchImpl: async (url, request) => {

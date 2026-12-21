@@ -323,7 +323,14 @@ test("repository coordinate lookup uses read identity and GET only without claim
   await assert.rejects(client.lookup(input),{code:"repository_provider_lookup_invalid"});
  assert.equal(calls.length,1);
 });
-for(const failure of ["foreign-id","redirected-owner","unsafe-url","oversized","denied","not-found"]){
+for (const [failure, code] of [
+  ["foreign-id", "repository_provider_identity_mismatch"],
+  ["redirected-owner", "repository_provider_identity_mismatch"],
+  ["unsafe-url", "repository_provider_identity_mismatch"],
+  ["oversized", "repository_provider_response_too_large"],
+  ["denied", "repository_provider_access_denied"],
+  ["not-found", "repository_provider_not_found"],
+]) {
  test(`repository lookup rejects ${failure} metadata`,async()=>{
   const body={id:123456789,owner:{login:"example-org"},name:"manual-source",html_url:"https://github.com/example-org/manual-source",visibility:"private"};
   if(failure==="foreign-id")body.id="R_graphql";
@@ -331,6 +338,6 @@ for(const failure of ["foreign-id","redirected-owner","unsafe-url","oversized","
   if(failure==="unsafe-url")body.html_url="https://other.test/repo";
   const client=createGitHubRepositoryProviderClient({readInstallationToken:"read-only-token",fetchImpl:async()=>failure==="oversized"?
     new Response("x",{headers:{"content-length":"262145"}}):Response.json(body,{status:failure==="denied"?403:failure==="not-found"?404:200})});
-  await assert.rejects(client.lookup({owner:"example-org",name:"manual-source"}));
+  await assert.rejects(client.lookup({owner:"example-org",name:"manual-source"}), { code });
  });
 }

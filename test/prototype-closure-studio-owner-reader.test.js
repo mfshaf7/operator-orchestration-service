@@ -1,28 +1,18 @@
+import { isolatedStudio, prototypeId } from "../test-fixtures/prototype-maturity/studio-source.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { createPrototypeClosureSourceClient } from "../src/prototype-closure/source-client.js";
 
 const studioRoot = process.env.OOS_PROTOTYPE_STUDIO_ROOT;
-const prototypeId = "client-review-portal";
 const operatorId = "operator:owner-readback-test";
 const reason = "Retain source for isolated owner-readback proof";
 
 test("Studio retention proof binds a committed plan and exact operator decision", { skip: !studioRoot }, async (t) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "oos-studio-owner-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const source = path.join(directory, "studio");
-  const studioRevision = execFileSync("git", ["-C", studioRoot, "rev-parse", "refs/remotes/origin/main"],
-    { encoding: "utf8" }).trim();
-  const git = (...args) => execFileSync("git", ["-C", source, ...args], { encoding: "utf8" }).trim();
-  execFileSync("git", ["clone", "--shared", "--template=", studioRoot, source]);
-  git("checkout", "-b", "owner-readback-test", studioRevision);
-  git("config", "user.name", "Closure test");
-  git("config", "user.email", "closure-test@example.invalid");
+  const { repo: source, git } = await isolatedStudio(t, studioRoot);
+  git("checkout", "-b", "owner-readback-test");
   const prepared = JSON.parse(execFileSync("python3", [
     path.join(source, "scripts/prototype_closure.py"), "--repo-root", source,
     "prepare-retention", "--prototype-id", prototypeId,
@@ -30,8 +20,9 @@ test("Studio retention proof binds a committed plan and exact operator decision"
   ], { encoding: "utf8" }));
   git("add", "--", path.relative(source, prepared.path));
   git("commit", "-m", "Prepare isolated retention plan");
+  git("checkout", "main");
+  git("merge", "--ff-only", "owner-readback-test");
   const revision = git("rev-parse", "HEAD");
-  git("branch", "-f", "main", revision);
   git("update-ref", "refs/remotes/origin/main", revision);
   const client = createPrototypeClosureSourceClient({
     authorityRoot: source, provider: { mainRevision: async () => revision },

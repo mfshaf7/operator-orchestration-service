@@ -19,10 +19,10 @@ import { assertNativeReleaseWorkflow, assertReleaseWorkflowEvidence } from "../s
 test("native release DTOs reject private fields, foreign evidence and invented completion", () => {
   const native={schema_version:1,workflow_id:"runtime",capability_id:"release.openclaw.runtime",action:"governed-release.change-runtime-lifecycle",available:false,unavailable_reason:"Not commissioned",source_version:`products:${"a".repeat(40)}:${"b".repeat(40)}`,fields:[]};
   assertNativeReleaseWorkflow(native,"runtime",native.source_version);
-  for(const change of [value=>value.private_key="forbidden",value=>value.available=true,value=>value.source_version="products:stale",value=>value.fields=[{id:"state",label:"Target",description:"Select state",kind:"select",required:true,options:[],default_value:"live"}]]) {const changed=structuredClone(native);change(changed);assert.throws(()=>assertNativeReleaseWorkflow(changed,"runtime",native.source_version));}
+  for(const change of [value=>value.private_key="forbidden",value=>value.available=true,value=>value.source_version="products:stale",value=>value.fields=[{id:"state",label:"Target",description:"Select state",kind:"select",required:true,options:[],default_value:"live"}]]) {const changed=structuredClone(native);change(changed);assert.throws(()=>assertNativeReleaseWorkflow(changed,"runtime",native.source_version), { code: "release_workflow_invalid" });}
   const evidence={schema_version:1,workflow_id:"runtime",phase:"awaiting-approval",run_id:42,run_url:"https://github.com/mfshaf7/platform-engineering/actions/runs/42",pull_request_url:null,branch:null,merge_commit:null,desired_state_verified:false};
   assertReleaseWorkflowEvidence(evidence,native.action);
-  for(const change of [value=>value.run_url="https://attacker.example/run",value=>value.desired_state_verified=true,value=>value.run_id=null,value=>value.token="forbidden",value=>value.workflow_id="promotion",value=>value.merge_commit="c".repeat(40)]) {const changed=structuredClone(evidence);change(changed);assert.throws(()=>assertReleaseWorkflowEvidence(changed,native.action));}
+  for(const change of [value=>value.run_url="https://attacker.example/run",value=>value.desired_state_verified=true,value=>value.run_id=null,value=>value.token="forbidden",value=>value.workflow_id="promotion",value=>value.merge_commit="c".repeat(40)]) {const changed=structuredClone(evidence);change(changed);assert.throws(()=>assertReleaseWorkflowEvidence(changed,native.action), { code: "release_workflow_invalid" });}
 });
 
 test("native provider evidence binds the original command and terminal receipt", () => {
@@ -31,7 +31,7 @@ test("native provider evidence binds the original command and terminal receipt",
   const value=ownerProjection(input,{state:"failed",failure:{code:"release-source-changed",detail:"Reviewed source changed before dispatch.",owner:"platform-engineering"}});
   value.release_workflow=evidence;value.receipt.source_version=input.subject.expected_source_version;value.receipt.release_workflow=structuredClone(evidence);
   assertPlatformOperationProjection(value,input);
-  for(const change of [value=>value.subject_ref="product:other",value=>value.capability_id="release.openclaw.promotion",value=>value.receipt.release_workflow.phase="uncertain",value=>delete value.receipt.release_workflow,value=>value.receipt.source_version="another:source",value=>value.retryable=true]){const changed=structuredClone(value);change(changed);assert.throws(()=>assertPlatformOperationProjection(changed,input));}
+  for(const change of [value=>value.subject_ref="product:other",value=>value.capability_id="release.openclaw.promotion",value=>value.receipt.release_workflow.phase="uncertain",value=>delete value.receipt.release_workflow,value=>value.receipt.source_version="another:source",value=>value.retryable=true]){const changed=structuredClone(value);change(changed);assert.throws(()=>assertPlatformOperationProjection(changed,input), { code: "platform_operation_contract_invalid" });}
 });
 
 test("native owner outage retains workflow links and deduplicates repeated failure events",async t=>{

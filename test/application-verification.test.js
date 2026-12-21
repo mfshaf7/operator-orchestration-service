@@ -28,7 +28,7 @@ test('contradictory plans and fabricated source-control test results fail closed
  p=sourceControlEvidenceProfile(owner);p.application_verification.mode='automated';invalid.push(p);
  p=sourceControlEvidenceProfile(owner);p.commands[0].kind='tests';invalid.push(p);
  p=sourceControlEvidenceProfile(owner);p.application_verification={mode:'manual',manual_checks:[manual,{...manual,action:'Different action'}]};invalid.push(p);
- for(const value of invalid)assert.throws(()=>validateDeliveryArtEvidenceProfile(value,owner));
+ for(const value of invalid)assert.throws(()=>validateDeliveryArtEvidenceProfile(value,owner), { code: "delivery_art_evidence_profile_invalid" });
 });
 test('legacy profiles preserve their prior source evidence requirements',()=>{
  const p=sourceControlEvidenceProfile(owner);delete p.application_verification;p.commands.push(appTest);

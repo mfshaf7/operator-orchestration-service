@@ -31,13 +31,13 @@ test("Inventory file family binds complete bytes and denies broad controls, subs
     { ...good.source_files, "contracts/repo-rules/other.yaml": "other owner" },
     { ...good.source_files, "contracts/intake-register.yaml": "substituted" },
     { ...good.source_files, "generated/system-map.yaml": "x".repeat(2 * 1024 * 1024 + 1) }]) {
-    assert.throws(() => inventorySourceFiles({ ...good, source_files }));
+    assert.throws(() => inventorySourceFiles({ ...good, source_files }), { code: "workspace_inventory_source_change_invalid" });
   }
   const legacy = { ...good };
   delete legacy.source_files;
   assert.equal(Object.keys(inventorySourceFiles(legacy)).length, 2);
   const component = { ...good, inventory_path: "contracts/components.yaml" };
-  assert.throws(() => inventorySourceFiles(component));
+  assert.throws(() => inventorySourceFiles(component), { code: "workspace_inventory_source_change_invalid" });
 });
 
 test("GitHub publishes every owner companion in one tree and verifies exact-head, modes and merged bytes", async (t) => {
@@ -45,7 +45,15 @@ test("GitHub publishes every owner companion in one tree and verifies exact-head
   t.after(() => rm(root, { recursive: true, force: true }));
   const tokenFile = path.join(root, "token");
   await writeFile(tokenFile, "ghs_synthetic", { mode: 0o600 });
-  for (const fault of [null, "extra-file", "executable", "truncated", "merged-missing", "merged-changed", "merged-mode"]) {
+  for (const [fault, expectedFailure] of [
+    [null, null],
+    ["extra-file", { code: "workspace_inventory_branch_conflict" }],
+    ["executable", { code: "workspace_inventory_source_tree_invalid", message: /regular, non-executable/ }],
+    ["truncated", { code: "workspace_inventory_source_tree_invalid", message: /tree proof is incomplete/ }],
+    ["merged-missing", { code: "workspace_inventory_provider_rejected" }],
+    ["merged-changed", { code: "workspace_inventory_branch_conflict" }],
+    ["merged-mode", { code: "workspace_inventory_source_tree_invalid" }],
+  ]) {
     await t.test(fault ?? "complete", async () => {
       const preparation = preparationFixture();
       const base = preparation.base_commit, head = "2".repeat(40), merge = "3".repeat(40), treeSha = "4".repeat(40);
@@ -84,7 +92,7 @@ test("GitHub publishes every owner companion in one tree and verifies exact-head
         } });
       const run = () => client.prepareReview(preparation, { requestId: "request:sample", binding: "sha256:" + "a".repeat(64), target: preparation.readback.target });
       if (["extra-file", "executable", "truncated"].includes(fault)) {
-        await assert.rejects(run());
+        await assert.rejects(run(), expectedFailure);
         assert.equal(created, false);
         return;
       }
@@ -97,7 +105,7 @@ test("GitHub publishes every owner companion in one tree and verifies exact-head
       merged = true;
       const review = await client.review(8);
       const readback = () => client.readMergedFiles(review, preparation.inventory_path, preparation);
-      if (fault) await assert.rejects(readback());
+      if (fault) await assert.rejects(readback(), expectedFailure);
       else assert.deepEqual((await readback()).sourceFiles, preparation.source_files);
     });
   }

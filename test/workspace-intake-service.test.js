@@ -138,7 +138,7 @@ test("dependency errors retain retry phase and corrupt state fails closed", asyn
   const h = await harness(t, { sourceClient: { prepare: async () => { throw new Error("private dependency detail"); } } });
   const input = inputFixture();
   await h.service.submit({ callerId: caller, input });
-  await assert.rejects(h.service.advance({ callerId: caller, requestId: input.request.request_id }));
+  await assert.rejects(h.service.advance({ callerId: caller, requestId: input.request.request_id }), { code: "workspace_intake_dependency_unavailable" });
   const result = await h.reopen().project(input.request.request_id, { callerId: caller });
   assert.equal(result.status, "preparing");
   assert.equal(result.failure.retryable, true);

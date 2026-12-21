@@ -8606,7 +8606,7 @@ test("updateDeliveryWorkItem allows planning repair to restore closeout PI metad
     error => error.statusCode === 409 && error.details === "delivery_pi_carryover_changed");
   assert.equal(writes(), previousWrites);
   patchStatus = 409;
-  await assert.rejects(client.updateDeliveryWorkItem(carryover));
+  await assert.rejects(client.updateDeliveryWorkItem(carryover), { name: "OpenProjectError", statusCode: 409 });
   assert.equal(writes(), previousWrites + 1);
 });
 

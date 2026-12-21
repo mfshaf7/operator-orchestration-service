@@ -156,11 +156,14 @@ test("owner source refuses publication when exact identity is unavailable", asyn
 
 test("maintenance rejects workflow permission without its explicit exact approval reference", async () => {
   let called = false;
-  for (const extra of [ ["--purpose", "workflow-maintenance"], ["--purpose", "ordinary-source", "--approval-ref", "operator:other"] ]) {
+  for (const [extra, expectedFailure] of [
+    [["--purpose", "workflow-maintenance"], /--approval-ref is required/],
+    [["--purpose", "ordinary-source", "--approval-ref", "operator:other"], /exact operator approval reference/],
+  ]) {
     await assert.rejects(runOwnerSourceCommand({
       argv: [...ARGV, ...extra], execFileSyncImpl: gitFixture,
       agentSourceIdentity: { async preflight() { called = true; } }, stdout: { write() {} },
-    }));
+    }), expectedFailure);
   }
   assert.equal(called, false);
 });

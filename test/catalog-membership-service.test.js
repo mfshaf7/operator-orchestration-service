@@ -17,7 +17,7 @@ function result(input,patch={}) {
 }
 test("membership command rejects authority injection, invalid roles and incoherent mutation targets",()=>{
   for(const patch of [{project_id:8},{operator_id:"other"},{role_ids:[]},{role_ids:[4,4]},{role_ids:[-1]},{principal_id:0},
-    {operation:"remove"},{membership_id:10},{expected_version:version}])assert.throws(()=>assertMembershipCommand({...command(),...patch}));
+    {operation:"remove"},{membership_id:10},{expected_version:version}])assert.throws(()=>assertMembershipCommand({...command(),...patch}), { code: "membership_request_invalid" });
   assert.deepEqual(assertMembershipCommand(command()),command());
 });
 test("service derives accountable identities and verifies receipt/readback",async()=>{
@@ -34,7 +34,7 @@ test("service rejects another operator, altered digest, wrong principal and mism
     await assert.rejects(()=>service.mutate({callerId:caller,operatorId:operator,command:command()}),error=>error.code==="membership_readback_invalid");
   }
   const service=createMembershipService({backendClient:{mutateMembership:async input=>({...result(input),receipt:{ref:"wrong",digest:version}})}});
-  await assert.rejects(()=>service.mutate({callerId:caller,operatorId:operator,command:command()}));
+  await assert.rejects(()=>service.mutate({callerId:caller,operatorId:operator,command:command()}), { code: "membership_readback_invalid" });
 });
 test("exact replay retains its original readback after newer decisions",async()=>{
   const service=createMembershipService({backendClient:{mutateMembership:async input=>result(input,{replayed:true})}});

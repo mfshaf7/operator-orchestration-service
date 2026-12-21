@@ -326,7 +326,9 @@ test("main-only bootstrap clones inspect the exact published origin branch witho
   git(repo, "update-ref", `refs/remotes/origin/${branch}`, head);
   git(repo, "config", `branch.${branch}.remote`, "origin");
   git(repo, "config", `branch.${branch}.merge`, `refs/heads/${branch}`);
-  assert.throws(() => git(repo, "rev-parse", "@{u}"), "Main-only fetch mapping must reproduce the original failure");
+  assert.equal(git(repo, "config", "--get-all", "remote.origin.fetch"), "+refs/heads/main:refs/remotes/origin/main");
+  assert.equal(git(repo, "for-each-ref", "--format=%(upstream)", `refs/heads/${branch}`), "",
+    "The branch has no upstream tracking ref under the main-only fetch mapping");
   assert.equal(git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split(/\s/)[0], head);
   assert.equal((await sourceAdapter.inspect(unit)).state, "pushed");
   assert.equal((await sourceAdapter.inspect(unit)).upstream_commit, head);

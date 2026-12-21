@@ -28,21 +28,22 @@ test("only the existing exact bundle accepted for both process identities admits
 
 test("partial switches, missing/corrupt/expired evidence, wrong target and shared identities deny launch", () => {
   const good = mounted(validOrchestrationActivationEnv());
-  for (const change of [
-    { OOS_ORCHESTRATION_RUNTIME_ENABLED: "false" },
-    { OOS_ORCHESTRATION_ACTIVATION_EVIDENCE_DIGEST: "" },
-    { OOS_ORCHESTRATION_ACTIVATION_EVIDENCE_DIGEST: `sha256:${"0".repeat(64)}` },
-    { OOS_ORCHESTRATION_ACTIVATION_EVIDENCE_PATH: "/another/manifest.json" },
-    { OOS_TEMPORAL_NAMESPACE: "another-namespace" },
-  ]) assert.throws(() => orchestrationWorkerReplicas({ ...good.env, ...change }, good.root));
-  assert.throws(() => orchestrationWorkerReplicas(good.env, "/does-not-exist/missing-activation"));
+  const denied = /activation validator denied/;
+  for (const [change, reason] of [
+    [{ OOS_ORCHESTRATION_RUNTIME_ENABLED: "false" }, /switches must agree/],
+    [{ OOS_ORCHESTRATION_ACTIVATION_EVIDENCE_DIGEST: "" }, denied],
+    [{ OOS_ORCHESTRATION_ACTIVATION_EVIDENCE_DIGEST: `sha256:${"0".repeat(64)}` }, denied],
+    [{ OOS_ORCHESTRATION_ACTIVATION_EVIDENCE_PATH: "/another/manifest.json" }, /fixed read-only activation bundle/],
+    [{ OOS_TEMPORAL_NAMESPACE: "another-namespace" }, denied],
+  ]) assert.throws(() => orchestrationWorkerReplicas({ ...good.env, ...change }, good.root), reason);
+  assert.throws(() => orchestrationWorkerReplicas(good.env, "/does-not-exist/missing-activation"), denied);
   for (const change of [
     { expires_at: "2026-08-01T00:00:00.000Z" },
     { temporal_target: { ...validOrchestrationActivationManifest().temporal_target,
       identities: { api: "operator-orchestration-service-api", workflow_worker: "operator-orchestration-service-api" } } },
   ]) {
     const input = mounted(orchestrationActivationEnvForManifest({ ...validOrchestrationActivationManifest(), ...change }));
-    assert.throws(() => orchestrationWorkerReplicas(input.env, input.root));
+    assert.throws(() => orchestrationWorkerReplicas(input.env, input.root), denied);
   }
 });
 

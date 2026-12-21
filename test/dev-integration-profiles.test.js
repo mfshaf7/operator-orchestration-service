@@ -71,7 +71,15 @@ test("lost acknowledgement and restart recover the same native request and recei
   assert.equal((await h.create().listRequests({callerId:"console"})).page.total, 1);
 });
 
-for (const kind of ["stale", "owner", "actor", "approval", "injected-field", "incomplete-persistence", "conflicting-id"]) {
+for (const [kind, expectedFailure] of [
+  ["stale", { code: "dev_integration_source_stale" }],
+  ["owner", { code: "dev_integration_intent_invalid" }],
+  ["actor", { code: "dev_integration_caller_forbidden" }],
+  ["approval", { code: "dev_integration_approval_mismatch" }],
+  ["injected-field", { code: "dev_integration_intent_invalid" }],
+  ["incomplete-persistence", { code: "dev_integration_intent_invalid" }],
+  ["conflicting-id", { code: "dev_integration_request_conflict" }],
+]) {
   test(`request denies ${kind} without recording new intent`, async t => {
     const h = harness(t), service = h.create();
     const value = input(); let callerId = "console";
@@ -86,7 +94,7 @@ for (const kind of ["stale", "owner", "actor", "approval", "injected-field", "in
     }
     approve(value);
     if (kind === "approval") value.approval.intent_digest = `sha256:${"c".repeat(64)}`;
-    await assert.rejects(service.submit({ callerId, input: value }));
+    await assert.rejects(service.submit({ callerId, input: value }), expectedFailure);
     assert.equal((await service.listRequests({callerId:"console"})).page.total, kind === "conflicting-id" ? 1 : 0);
     assert.equal(h.externalWrites(), 0);
   });
@@ -145,6 +153,6 @@ test("admission readback requires the exact native request reference as well as 
 
 test("closed read projection rejects injected owner fields and oversized pages", () => {
   assert.deepEqual(assertDevIntegrationProfileProjection(projection()), projection());
-  assert.throws(() => assertDevIntegrationProfileProjection({ ...projection(), raw_credentials: "not-allowed" }));
-  assert.throws(() => assertDevIntegrationProfileProjection({ ...projection(), page: { ...projection().page, limit: 1000 } }));
+  assert.throws(() => assertDevIntegrationProfileProjection({ ...projection(), raw_credentials: "not-allowed" }), { code: "dev_integration_projection_invalid" });
+  assert.throws(() => assertDevIntegrationProfileProjection({ ...projection(), page: { ...projection().page, limit: 1000 } }), { code: "dev_integration_projection_invalid" });
 });

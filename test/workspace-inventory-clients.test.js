@@ -32,7 +32,7 @@ test("WGCF issue and readback bind the exact promotion and durable receipt", asy
       },
     });
     if (fault) {
-      await assert.rejects(client.evaluate(evaluation));
+      await assert.rejects(client.evaluate(evaluation), { code: "workspace_inventory_readiness_mismatch" });
     } else {
       assert.equal((await client.evaluate(evaluation)).ledger.state, "durable");
       assert.equal(calls.length, 2);
@@ -66,7 +66,7 @@ test("GitHub boundary rejects broad identity, PAT, wrong host and unproven merge
   const tokenFile = path.join(root, "token");
   await writeFile(tokenFile, "ghs_test", { mode: 0o600 });
   const options = { owner: "example", repositoryId: "123", tokenFile };
-  assert.throws(() => createWorkspaceInventoryGitHubClient({ ...options, apiBaseUrl: "https://other.invalid" }));
+  assert.throws(() => createWorkspaceInventoryGitHubClient({ ...options, apiBaseUrl: "https://other.invalid" }), { code: "workspace_inventory_provider_destination_invalid" });
   let broad = true;
   let conclusion = "success";
   const client = createWorkspaceInventoryGitHubClient({ ...options, fetchImpl: async (url) => {
@@ -86,7 +86,7 @@ test("GitHub boundary rejects broad identity, PAT, wrong host and unproven merge
   const review = { merged: true, human_reviewed: true, merge_commit: "2".repeat(40), head_commit: "3".repeat(40) };
   await assert.rejects(client.readMergedFiles(review, "contracts/components.yaml"), /canonical main/);
   for (conclusion of ["skipped", "neutral", "failure"]) {
-    await assert.rejects(client.readMergedFiles(review, "contracts/components.yaml"));
+    await assert.rejects(client.readMergedFiles(review, "contracts/components.yaml"), { code: "workspace_inventory_validation_unproven" });
   }
   await writeFile(tokenFile, "ghp_personal");
   await assert.rejects(client.mainRevision(), /installation token/);

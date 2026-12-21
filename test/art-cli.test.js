@@ -86,7 +86,7 @@ test("resolveWorkspaceRoot discovers canonical sibling repos from a linked workt
   await writeFile(canonicalStatePath, '{"dirty":true}\n', "utf8");
   assert.equal(JSON.parse(await readFile(linkedStatePath, "utf8")).dirty, true);
   await rm(linkedStatePath);
-  await assert.rejects(readFile(canonicalStatePath, "utf8"));
+  await assert.rejects(readFile(canonicalStatePath, "utf8"), { code: "ENOENT" });
 });
 
 test("buildArtCliRequest resolves the bootstrap command", () => {
@@ -1268,7 +1268,7 @@ test("projection sync runs platform sync and scoped quality then clears dirty st
   const makeCall = calls.find((call) => call.command === "make");
   assert.equal(bashCall.args[0].endsWith("openproject_sync_delivery_art_views.sh"), true);
   assert.equal(makeCall.args.includes("TARGET_EPIC_ID=420"), true);
-  await assert.rejects(readFile(statePath, "utf8"));
+  await assert.rejects(readFile(statePath, "utf8"), { code: "ENOENT" });
 
   const retryOutput = [];
   const retryExitCode = await runArtCliCommand({

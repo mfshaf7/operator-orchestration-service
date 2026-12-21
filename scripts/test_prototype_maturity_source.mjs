@@ -1,8 +1,9 @@
+import { parse as parseYaml } from "yaml";
+import { prototypeId, isolatedStudio } from "../test-fixtures/prototype-maturity/studio-source.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { tmpdir } from "node:os";
 import test from "node:test";
 import {
   bindPrototypeMaturity,
@@ -86,13 +87,8 @@ function recordFor(input, decisionValue, blocker = null) {
 }
 
 test("source client proves unchanged decisions and exact reviewed promotion", async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), "oos-maturity-source-test-"));
-  const repo = path.join(root, "workspace-prototype-studio");
-  t.after(() => rm(root, { recursive: true, force: true }));
-  execFileSync("git", ["clone", "--shared", studioRoot, repo], { stdio: "pipe" });
-  git(repo, "config", "user.name", "Prototype Maturity Test");
-  git(repo, "config", "user.email", "prototype-maturity@example.invalid");
-  git(repo, "checkout", "-B", "main", "origin/main");
+  const { repo } = await isolatedStudio(t, studioRoot);
+
 
   let review = null;
   const provider = {
@@ -153,7 +149,7 @@ test("source client proves unchanged decisions and exact reviewed promotion", as
     provider,
     clock: () => new Date(at),
   });
-  const state = await source.state("prototype:client-review-portal");
+  const state = await source.state(`prototype:${prototypeId}`);
   assert.equal(state.expected_state.lifecycle, "exploring");
 
   const block = recordFor(
@@ -175,8 +171,8 @@ test("source client proves unchanged decisions and exact reviewed promotion", as
   assert.equal(promotion.preparation.source_result.outcome, "prepared");
   assert.deepEqual(promotion.preparation.changed_paths, [
     "prototypes.yaml",
-    "records/prototype-maturity/client-review-portal/candidate.json",
-    "records/prototype-maturity/client-review-portal/history/prototype-maturity-decision-client-review-portal-1.json",
+    `records/prototype-maturity/${prototypeId}/candidate.json`,
+    `records/prototype-maturity/${prototypeId}/history/prototype-maturity-decision-${prototypeId}-1.json`,
   ]);
   promotion.review = await source.openReview(promotion, () => {});
   git(repo, "checkout", "main");
@@ -197,5 +193,8 @@ test("source client proves unchanged decisions and exact reviewed promotion", as
     merged.readback.record_digest,
     promotion.preparation.source_result.record_digest,
   );
-  assert.equal((await readFile(path.join(repo, "prototypes.yaml"), "utf8")).includes("client-review-portal"), true);
+  const registry = parseYaml(await readFile(path.join(repo, "prototypes.yaml"), "utf8"));
+  const saved = registry.prototypes.find(row => row.id === prototypeId);
+  assert.equal(saved.lifecycle, "candidate");
+  assert.equal(saved.candidate_record_ref, `record://prototype-maturity/${prototypeId}/candidate`);
 });

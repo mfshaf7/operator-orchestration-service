@@ -22,9 +22,13 @@ test("connected accounts keep their exact identity and grants while public metad
   assert.doesNotMatch(JSON.stringify(projection), /ghs_|installation_id|expires_at/);
   assert.equal(value.resolve({owner: "SOLO", role: "metadata"}).token, "ghs_solo_read");
   assert.equal(value.resolve({owner: "solo", role: "provisioning", credentialBindingRef: ref("a"), ownerScope: "personal"}).token, "ghs_solo_write");
-  for (const input of [{owner:"other", role:"metadata"}, {owner:"solo", role:"provisioning", credentialBindingRef:ref("b")},
-    {owner:"solo", role:"provisioning", ownerScope:"organization"}, {owner:"solo", role:"lifecycle"}]) {
-    assert.throws(() => value.resolve(input));
+  for (const [input, expectedFailure] of [
+    [{owner:"other", role:"metadata"}, { code: "repository_connection_account_denied" }],
+    [{owner:"solo", role:"provisioning", credentialBindingRef:ref("b")}, { code: "repository_connection_binding_mismatch" }],
+    [{owner:"solo", role:"provisioning", ownerScope:"organization"}, { code: "repository_connection_account_denied" }],
+    [{owner:"solo", role:"lifecycle"}, { code: "repository_connection_not_ready" }],
+  ]) {
+    assert.throws(() => value.resolve(input), expectedFailure);
   }
 });
 

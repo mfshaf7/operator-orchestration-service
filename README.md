@@ -845,11 +845,25 @@ For the two Prototype Studio closure checks, set
 `refs/remotes/origin/main` before running `npm test`. The validation workflow
 supplies a pinned revision outside the service checkout. Review that revision
 alongside any closure contract change. The tests write only to temporary
-clones. Without Studio, the local run reports both cases as skipped.
+clones. Each clone starts with a dedicated example so real Studio projects can
+advance independently. Without Studio, the local run reports both cases as skipped.
+
+The unit suite checks that the shared Docker build stage includes the runtime
+contract directories. The validation workflow also compares the files in both
+built images with the tracked sources as the image user. The interface manifest
+and Console source projection schemas are used for source validation only.
+An absent, unreadable or changed runtime file fails that comparison.
 
 `/readyz` currently checks both config completeness and live reachability of the
 configured OpenProject project. That gives the repo a concrete operator surface
 before runtime admission.
+
+When reviewing a rejection test, start from a working request and change
+one input. Match the service error code and check which effects were
+prevented. Replace the expected error with an unrelated failure once to
+verify the test fails. Keep assertions inside test doubles outside the set of
+accepted failures. Check Git state directly when a command error could also
+mean the setup failed.
 
 ## Governance Validation
 

@@ -49,27 +49,31 @@ test("trusted bootstrap plan and accountable preparation are immutable before so
     value => { value.preparation.plan.template.digest = `sha256:${"f".repeat(64)}`; },
   ]) {
     const args = structuredClone(fixture().arguments); change(args);
-    assert.throws(() => bootstrapSourceSession(args));
+    assert.throws(() => bootstrapSourceSession(args), { code: "repository_owner_bootstrap_session_invalid" });
   }
 });
 
 test("bootstrap cannot borrow ordinary subject identity or change its derived owner, branch, base or changed paths", () => {
-  for (const change of [
-    value => { value.subject.kind = "delivery"; }, value => { value.work_item_id = "work-item-1"; },
-    value => { value.prototype_id = "prototype:fixture"; }, value => { value.owner_repo = "foreign-owner"; },
-    value => { value.landing_unit.branch = "main"; }, value => { value.subject.allowed_paths.push("app/arbitrary.js"); },
+  for (const [change, code] of [
+    [value => { value.subject.kind = "delivery"; }, "platform_source_bootstrap_contract_invalid"],
+    [value => { value.work_item_id = "work-item-1"; }, "repository_owner_bootstrap_session_invalid"],
+    [value => { value.prototype_id = "prototype:fixture"; }, "repository_owner_bootstrap_session_invalid"],
+    [value => { value.owner_repo = "foreign-owner"; }, "repository_owner_bootstrap_session_invalid"],
+    [value => { value.landing_unit.branch = "main"; }, "repository_owner_bootstrap_session_invalid"],
+    [value => { value.subject.allowed_paths.push("app/arbitrary.js"); }, "platform_source_bootstrap_contract_invalid"],
   ]) {
-    const f = fixture(); const session = bootstrapSourceSession(f.arguments); change(session);
-    assert.throws(() => assertBootstrapSourceSession(session));
+    const session = bootstrapSourceSession(fixture().arguments);
+    change(session);
+    assert.throws(() => assertBootstrapSourceSession(session), { code });
   }
   const f = fixture(); const session = bootstrapSourceSession(f.arguments);
   f.plan.files[0].content += "unapproved substitution";
-  assert.throws(() => bootstrapSourceChangeSet(f.plan, session));
+  assert.throws(() => bootstrapSourceChangeSet(f.plan, session), { code: "repository_owner_bootstrap_session_invalid" });
 });
 
 test("the bootstrap workflow file requires the separate actual grant and may not be disguised as ordinary source", () => {
   const f = fixture(true);
-  assert.throws(() => bootstrapSourceSession({ ...f.arguments, workflowApprovalRef: null }));
+  assert.throws(() => bootstrapSourceSession({ ...f.arguments, workflowApprovalRef: null }), { code: "platform_source_bootstrap_contract_invalid" });
   const session = bootstrapSourceSession(f.arguments);
   assert.equal(session.subject.workflow_write, true);
   assert.equal(session.subject.workflow_approval_ref, "operator:fixture-workflows-grant");

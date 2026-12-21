@@ -106,7 +106,7 @@ function denyDecision(request) {
   });
 }
 
-test("Agent Console pins the merged CGG contract and packages its runtime bundle", () => {
+test("Agent Console pins the merged CGG contract", () => {
   const manifest = JSON.parse(readFileSync(
     new URL("../contracts/agent-console/manifest.json", import.meta.url),
     "utf8",
@@ -115,8 +115,6 @@ test("Agent Console pins the merged CGG contract and packages its runtime bundle
     manifest.cgg_source.commit,
     "7f9ca084cc1e41f360d3d27eb780ddebf11d2772",
   );
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(dockerfile, /COPY --chown=node:node contracts\/agent-console/);
 });
 
 function candidate(content = "bounded context") {
@@ -346,7 +344,7 @@ const sharedDraftAdvisors = [
   ["definition-design", "identityOwnership.purpose"],
 ];
 
-for(const content of [{conversation:[{role:"operator",text:"Earlier working decision"}]},{selected_project:{selection:{kind:"proposal",id:"idea-851"},observations:{body:"Selected current facts"}}}])test("shortened conversation or selected-project facts stop before inference",async()=>{
+for(const content of [{conversation:[{role:"operator",text:"Earlier working decision"}]},{selected_project:{selection:{kind:"proposal",id:"idea-851"},observations:{body:"Selected current facts"}}}])test(`inference stops when ${content.conversation ? "the conversation is shortened" : "selected project facts are shortened"}`,async()=>{
   let modelCalls=0;
   const {service}=await harness({contextClient:{async project(request){const response=projectionFor(request);response.budget.truncated=true;return response;}},
     gatewayClient:{async invoke(request){modelCalls++;return gatewayFor(request);}}});

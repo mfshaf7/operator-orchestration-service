@@ -83,6 +83,17 @@ jobs:
           docker build --target api -t oos-api:test .
           docker build --target orchestration-worker -t oos-orchestration-worker:test .
 
+      - name: Verify runtime contract files in both images
+        run: |
+          set -euo pipefail
+          # Console projection schemas and the top-level interface manifest are source-only.
+          git ls-files -z -- 'contracts/*/*' ':!contracts/console-source-authority/**' |
+            xargs -0 -r sha256sum > "$RUNNER_TEMP/runtime-contracts.sha256"
+          for image in oos-api:test oos-orchestration-worker:test; do
+            docker run --rm --network none --read-only -i --entrypoint sha256sum "$image" \
+              --check --quiet --strict - < "$RUNNER_TEMP/runtime-contracts.sha256"
+          done
+
       - name: Smoke API and fail-closed worker images
         run: |
           set -euo pipefail

@@ -29,8 +29,8 @@ test('product projection rejects forged support, untrusted routes and extra priv
  const doc={schema_version:1,workflow_id:'governed-product-projection',source_version:`products:${'a'.repeat(40)}:${'b'.repeat(40)}`,observed_at:'2026-01-01T00:00:00Z',products:[{product_id:'sample',label:'Sample',maturity:'owner-managed',platform_owner:'platform-engineering',security_owner:'security-architecture',highest_real_endpoint:'owner-managed-source',stage_supported:false,production_supported:false,evidence:[],runtime:null,workflows:[],guidance_url:`https://github.com/mfshaf7/workspace-governance/blob/${'a'.repeat(40)}/contracts/products.yaml`,execution:'unsupported',unavailable_reason:'No release path.'}],page:{offset:0,limit:20,total:1,next_offset:null}};
  assert.equal(assertGovernedProductProjection(doc),doc);
  for(const posture of ['accepted-snapshot','owner-main','retained-owner-main'])assertGovernedProductProjection({...doc,source_posture:posture,source_notice:null});
- assert.throws(()=>assertGovernedProductProjection({...doc,source_posture:'current'}));
- assert.throws(()=>assertGovernedProductProjection({...doc,source_notice:{token:'private'}}));
+ assert.throws(()=>assertGovernedProductProjection({...doc,source_posture:'current'}), { code: "governed_product_projection_invalid" });
+ assert.throws(()=>assertGovernedProductProjection({...doc,source_notice:{token:'private'}}), { code: "governed_product_projection_invalid" });
  for(const edit of [d=>d.products[0].private_path='/private',d=>d.products[0].guidance_url='https://attacker.example/',d=>d.products[0].production_supported="yes",d=>d.products[0].workflows.push({id:'fake',label:'Fake',environment:'prod',url:'https://github.com/mfshaf7/platform-engineering/actions/workflows/manage-prod-environment.yaml'})]){const d=structuredClone(doc);edit(d);assert.throws(()=>assertGovernedProductProjection(d),e=>e.statusCode===502);}
 });
 

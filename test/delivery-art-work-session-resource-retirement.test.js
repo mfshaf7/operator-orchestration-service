@@ -866,7 +866,7 @@ test("managed session state is removable only below its owned allowlist", async 
   await writeFile(path.join(unrelated, ".ownership.json"), JSON.stringify({ session_id: session.session_id }));
   await symlink(unrelated, managedRoot, "dir");
   assert.equal(store.inspectManagedResource(session, resource).outcome, "blocked");
-  assert.throws(() => store.retireManagedResource(session, resource));
+  assert.throws(() => store.retireManagedResource(session, resource), { code: "delivery_art_work_session_managed_state_not_eligible" });
   assert.ok(existsSync(path.join(unrelated, ".ownership.json")));
   await rm(managedRoot);
   await mkdir(managedRoot);

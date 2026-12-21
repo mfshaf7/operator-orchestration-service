@@ -31,7 +31,7 @@ test("Prototype readback binds the reviewed merge and rechecks the same current 
   }));
   const result = await h.inspect();
   assert.deepEqual(result.regularFile("app/main.mjs"), file);
-  assert.throws(() => result.regularFile("app/unreviewed.mjs"));
+  assert.throws(() => result.regularFile("app/unreviewed.mjs"), { code: "prototype_closure_owner_readback_unavailable" });
   assert.equal(result.metadata_digest, `sha256:${createHash("sha256").update(manifestText).digest("hex")}`);
   await result.recheckCurrent();
   const selector = { owner_repo: "sample-app", provider_repository: binding, merge_commit: merge, prototype_id: "sample-tool" };

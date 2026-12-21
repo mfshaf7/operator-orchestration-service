@@ -115,11 +115,3 @@ test("Prototype Maturity pins the approved activation chain", () => {
     "4136e643dc05b0df02cf860c3cbd3052fae8df55",
   );
 });
-
-test("runtime image carries the pinned Prototype Maturity contract bundle", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/prototype-maturity \.\/contracts\/prototype-maturity/,
-  );
-});

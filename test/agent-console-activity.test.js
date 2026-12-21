@@ -41,7 +41,7 @@ test("history is read-only, caller/operator isolated, paged and excludes stored 
   assert.equal(third.next_cursor, null);
   await assert.rejects(service.listActivity({ callerId: "console-caller", operatorId: "operator-2" }), error => error.statusCode === 403);
   await assert.rejects(service.listActivity({ callerId: "other-caller", operatorId: "operator-2", cursor: first.next_cursor }), /cursor/);
-  for (const limit of [0, 51, -1, 2.5]) await assert.rejects(service.listActivity({ ...identity, limit }));
+  for (const limit of [0, 51, -1, 2.5]) await assert.rejects(service.listActivity({ ...identity, limit }), { code: "agent_console_activity_query_invalid" });
   assert.equal(await readFile(path.join(root, "state.json"), "utf8"), before);
   assert.equal((await stat(path.join(root, "state.json"))).mtimeMs, beforeStat.mtimeMs);
 });
@@ -67,7 +67,7 @@ test("native failed and cancelled attempts retain safe outcomes without error te
   for (const cancelled of [false, true]) {
     await assert.rejects(service.trackAdvice({ ...identity, source: "refinement", kind: "refinement-metadata", subjectRef: "delivery-package:1400", invoke: async () => {
       calls += 1; throw Object.assign(Error("PRIVATE ERROR TOKEN"), { code: "provider_unavailable", name: cancelled ? "AbortError" : "Error" });
-    } }));
+    } }), { code: "provider_unavailable", name: cancelled ? "AbortError" : "Error" });
   }
   const page = await service.listActivity(identity);
   assert.deepEqual(new Set(page.items.map(row => row.state)), new Set(["failed", "cancelled"]));
@@ -76,10 +76,10 @@ test("native failed and cancelled attempts retain safe outcomes without error te
 
 test("activity metadata accepts only closed task kinds and bounded record identities", () => {
   for (const subject_ref of ["/private/operator/file", "https://external.example", "sk-secret-value", "a\nb", "a".repeat(300)]) {
-    assert.throws(() => activityMetadata({ kind: "proposal-triage", subject_ref }, "runtime"));
+    assert.throws(() => activityMetadata({ kind: "proposal-triage", subject_ref }, "runtime"), { code: "agent_console_activity_invalid" });
   }
-  assert.throws(() => activityMetadata({ kind: "run-command", subject_ref: "idea-2" }, "runtime"));
-  assert.throws(() => activityMetadata({ kind: "proposal-triage", subject_ref: "idea-2", prompt: "private" }, "runtime"));
+  assert.throws(() => activityMetadata({ kind: "run-command", subject_ref: "idea-2" }, "runtime"), { code: "agent_console_activity_invalid" });
+  assert.throws(() => activityMetadata({ kind: "proposal-triage", subject_ref: "idea-2", prompt: "private" }, "runtime"), { code: "agent_console_activity_invalid" });
 });
 
 test("unchanged history avoids repeated private-state parsing and writes invalidate its bounded page cache", async t => {

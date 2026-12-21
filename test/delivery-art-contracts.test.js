@@ -14,22 +14,6 @@ import {
 
 const FIXTURE_ROOT = new URL("../contracts/delivery-art/fixtures/", import.meta.url);
 
-test("runtime image includes the pinned Delivery ART contract bundle", () => {
-  const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/delivery-art \.\/contracts\/delivery-art/,
-  );
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/delivery-art-lifecycle \.\/contracts\/delivery-art-lifecycle/,
-  );
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/delivery-art-work-session \.\/contracts\/delivery-art-work-session/,
-  );
-});
-
 function fixture(filename) {
   return JSON.parse(readFileSync(new URL(filename, FIXTURE_ROOT), "utf8"));
 }

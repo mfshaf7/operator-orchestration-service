@@ -34,7 +34,7 @@ test("mixed payloads, unavailable targets and wrong field types fail atomically"
   const mixed = edit("text", "One value"); mixed.board_patch = patch();
   for (const edits of [[mixed], [edit("text", "Unknown", "other-view-field")],
     [edit("text", "Original valid"), edit("text", "Duplicate")], [edit("text", "Wrong type", "board")]])
-    assert.throws(() => decodeNativeAdvisorReply(reply(edits), scope));
+    assert.throws(() => decodeNativeAdvisorReply(reply(edits), scope), { code: "advisor_draft_output_invalid" });
   assert.equal(scope.fields[0].value, "Original");
 });
 
@@ -107,6 +107,6 @@ test("complete structured replies retain their typed validation across both comp
   const tooLarge = structuredClone(native);
   tooLarge.edits[0].tree_patch.addNodes = Array.from({ length: 8 }, (_, i) => ({ ...tree.addNodes[0], node: { ...tree.addNodes[0].node, id: `oversized-${i}` } }));
   assert.throws(() => normalizeNativeAdvisorOutput({ draft_reply: tooLarge }, { scope, required: true }), /bounded transport/);
-  assert.throws(() => assertAgentConsoleContract("model-response.schema.json", { text: "x".repeat(128001) }));
-  assert.throws(() => assertWorkDesignAssistResult({ ...result, text: "x".repeat(128001) }));
+  assert.throws(() => assertAgentConsoleContract("model-response.schema.json", { text: "x".repeat(128001) }), { code: "agent_console_contract_invalid" });
+  assert.throws(() => assertWorkDesignAssistResult({ ...result, text: "x".repeat(128001) }), { code: "work_design_contract_invalid" });
 });

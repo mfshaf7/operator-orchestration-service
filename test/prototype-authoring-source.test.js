@@ -55,7 +55,7 @@ test("canonical Prototype inspection fetches new owner-main data without moving 
   git(publisher, "add", "."); git(publisher, "commit", "-m", "Native owner data advances main");
   git(publisher, "push", "origin", "main");
   const selected = git(publisher, "rev-parse", "HEAD"), ownerHead = git(f.repo, "rev-parse", "HEAD");
-  assert.throws(() => git(f.repo, "cat-file", "-t", selected));
+  assert.equal(execFileSync("git", ["-C", f.repo, "cat-file", "--batch-check"], { input: selected + "\n", encoding: "utf8" }).trim(), selected + " missing");
   assert.equal(git(f.repo, "rev-parse", "origin/main"), ownerHead);
   let ownerInspections = 0, credentialPreparations = 0;
   const fetched = [];
@@ -274,7 +274,7 @@ test("native Prototype review gate binds owner CI and human head, then squash cl
   rmSync(path.join(owned.path, "notes.txt"));
   const retired = await adapter.retireSourceResources({ ...input, resources: owned.resources, publication });
   assert.equal(retired.complete, true); assert.equal(retired.resources.every(value => value.outcome === "removed"), true);
-  assert.throws(() => git(f.repo, "show-ref", "--verify", `refs/heads/${branch}`));
+  assert.equal(git(f.repo, "for-each-ref", "--format=%(refname)", `refs/heads/${branch}`), "");
   assert.equal(git(f.repo, "ls-remote", "--heads", "origin", branch), "");
   git(f.repo, "push", "origin", head + ":refs/heads/" + branch);
   const replay = await adapter.retireSourceResources({ ...input, resources: owned.resources, publication });
@@ -298,8 +298,8 @@ test('operator file-tree/read and draft validation keep the actual Prototype bas
   const worktree=path.join(f.root,'.worktrees',f.record.session.landing_unit_id,'workspace-prototype-studio');
   assert.equal(git(worktree,'rev-parse','HEAD'),f.base);assert.equal(git(worktree,'status','--porcelain'),'');
   for(const file of ['README.md','prototypes/other/private.txt','prototypes/sample/.env','prototypes/sample/.github/workflows/pwn.yml']){
-    await assert.rejects(async()=>f.adapter.validateSourceRealization({...f.input,change_set:{...change,operations:[{...change.operations[0],path:file}]}}));
-    await assert.rejects(f.adapter.captureRealizationContext({...f.input,requested_paths:[file]}));
+    await assert.rejects(async()=>f.adapter.validateSourceRealization({...f.input,change_set:{...change,operations:[{...change.operations[0],path:file}]}}), { code: "prototype_source_authoring_change_set_scope_denied" });
+    await assert.rejects(f.adapter.captureRealizationContext({...f.input,requested_paths:[file]}), { code: "prototype_source_authoring_context_scope_denied" });
   }
   const replaced={...change,operations:[{action:'replace',path:'prototypes/sample/README.md',content:'changed\r\n',expected_digest:textDigest('wrong base')}]};
   await assert.rejects(f.adapter.validateSourceRealization({...f.input,change_set:replaced}),{code:'delivery_art_source_realization_source_drift'});
@@ -315,17 +315,22 @@ test('malformed UTF-8, binary and linked existing source cannot be silently norm
   symlinkSync('../../README.md',path.join(directory,'linked.txt'));symlinkSync('../../absent-target',path.join(directory,'dangling.txt'));writeFileSync(path.join(f.repo,'.gitignore'),'prototypes/sample/ignored/\n');git(f.repo,'add','.');git(f.repo,'commit','-m','Synthetic unsupported source baseline');
   const base=git(f.repo,'rev-parse','HEAD');f.base=base;f.record.binding.subject.source_revision=base;f.record.binding.source_start.fetched_base=base;
   f.record.session=prototypeSourceSession(f.record);f.input.session=f.record.session;await f.adapter.ensureOwnedWorktree(f.input);
-  for(const filename of ['invalid.txt','binary.txt','linked.txt','dangling.txt']){
+  for(const [filename, readFailure, writeFailure] of [
+    ['invalid.txt', { code: "delivery_art_source_realization_context_unavailable" }, { code: "ERR_ENCODING_INVALID_ENCODED_DATA" }],
+    ['binary.txt', { code: "delivery_art_source_realization_context_unavailable" }, /binary NUL bytes/],
+    ['linked.txt', /symbolic link/, /symbolic link/],
+    ['dangling.txt', /symbolic link/, /symbolic link/],
+  ]){
     const path='prototypes/sample/'+filename;
-    await assert.rejects(f.adapter.captureRealizationContext({...f.input,requested_paths:[path]}));
-    await assert.rejects(async()=>f.adapter.validateSourceRealization({...f.input,change_set:{...changeSet(f),operations:[{action:'replace',path,content:'replacement\n',expected_digest:textDigest('unreadable original')}]}}));
+    await assert.rejects(f.adapter.captureRealizationContext({...f.input,requested_paths:[path]}), readFailure);
+    await assert.rejects(async()=>f.adapter.validateSourceRealization({...f.input,change_set:{...changeSet(f),operations:[{action:'replace',path,content:'replacement\n',expected_digest:textDigest('unreadable original')}]}}), writeFailure);
   }
   const worktree=path.join(f.root,'.worktrees',f.record.session.landing_unit_id,'workspace-prototype-studio');
   assert.equal(git(worktree,'rev-parse','HEAD'),base);assert.equal(git(worktree,'status','--porcelain'),'');
   assert.deepEqual(readFileSync(path.join(worktree,'prototypes/sample/invalid.txt')),Buffer.from([0xc0,0xaf]));
   mkdirSync(path.join(worktree,'prototypes/sample/ignored'));writeFileSync(path.join(worktree,'prototypes/sample/ignored/private.txt'),'ignored local dependency text');
-  await assert.rejects(f.adapter.captureRealizationContext({...f.input,requested_paths:['prototypes/sample/ignored/private.txt']}));
-  await assert.rejects(async()=>f.adapter.validateSourceRealization({...f.input,change_set:{...changeSet(f),operations:[{action:'create',path:'prototypes/sample/ignored/new.txt',content:'must not stage ignored material',expected_digest:null}]}}));
+  await assert.rejects(f.adapter.captureRealizationContext({...f.input,requested_paths:['prototypes/sample/ignored/private.txt']}), { code: "delivery_art_source_realization_context_unavailable" });
+  await assert.rejects(async()=>f.adapter.validateSourceRealization({...f.input,change_set:{...changeSet(f),operations:[{action:'create',path:'prototypes/sample/ignored/new.txt',content:'must not stage ignored material',expected_digest:null}]}}), /ignored source path/);
   assert.equal(git(worktree,'status','--porcelain'),'');
 });
 

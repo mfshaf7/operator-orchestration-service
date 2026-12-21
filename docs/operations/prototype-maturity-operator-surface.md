@@ -94,6 +94,12 @@ Prototype Studio `main`, or activate the runtime.
 For the composed #1100 proof, bind exact clean Console, WGCF, and Studio
 checkouts and write the value-safe report outside tracked source:
 
+Run `npm ci` in the reviewed Console checkout first. The runner uses that
+checkout's dependencies to import the Console client. Studio examples are
+created in disposable Git clones. The source revision identifies the reviewed
+Studio commit. The test clone has a separate starting commit with the example.
+No real project needs to remain in a particular phase.
+
 ```bash
 npm run test:prototype-maturity-conformance -- \
   --authority-root <committed-workspace-prototype-studio-checkout> \

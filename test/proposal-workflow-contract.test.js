@@ -110,17 +110,6 @@ test("Proposal workflow manifest is valid and distinguishes live from deferred b
   }
 });
 
-test("runtime image includes the Proposal workflow contract bundle", () => {
-  const dockerfile = readFileSync(
-    new URL("../../Dockerfile", contractRoot),
-    "utf8",
-  );
-  assert.match(
-    dockerfile,
-    /COPY --chown=node:node contracts\/proposal-workflow \.\/contracts\/proposal-workflow/,
-  );
-});
-
 test("Proposal commands admit valid triage, disposition, and handoff inputs", () => {
   const validate = compileSchema("command.schema.json");
   const commands = [
