@@ -10,6 +10,53 @@ import { isHistorySearch, matchesHistorySearch, operationStates } from "../model
 const RETRYABLE = new Set(["provider-unavailable", "provider-busy", "login-busy", "management-credential-unavailable"]);
 const LOGIN_TERMINAL = new Set(["connected", "cancelled", "failed", "interrupted"]);
 
+const actions = {
+  "backend.register": "Register backend", "backend.remove": "Remove backend", "model.register": "Verify model",
+  "model.remove": "Remove model", "profile.assign": "Select permission profile", "routing.save": "Save model routing",
+  "routing.rollback": "Restore settings", "account.login.start": "Connect account", "account.login.cancel": "Cancel account sign-in",
+};
+
+function summary({ request, state, history }) {
+  const { model, backend_id } = request.input;
+  return { request_id: request.request_id, action: request.action, state,
+    target: model ?? backend_id ?? "Configuration", updated_at: history.at(-1).occurred_at };
+}
+
+function historyIndex(records, snapshot) {
+  const rows = records.map(record => {
+    const row = summary(record);
+    const { backend_id } = record.request.input;
+    // Search across the whole revision without converting each field on every keystroke.
+    const search = [row.request_id, row.target, backend_id].filter(Boolean).join("\0").toLowerCase();
+    return { row, time: Date.parse(row.updated_at), search };
+  });
+  rows.sort((a, b) => b.time - a.time || a.row.request_id.localeCompare(b.row.request_id));
+  return { rows, revision: snapshot ?? digest(rows) };
+}
+
+function summaryPage(index, { cursor, limit, query, state, callerId, operatorId }) {
+  const { rows, revision } = index;
+  const position = offset => "page:" + offset + ":" + digest({ revision, query, state, limit, offset, callerId, operatorId }).slice(7);
+  const start = cursor === null ? 0 : Number(/^page:([0-9]+):/.exec(cursor)?.[1]);
+  if (cursor !== null && (!Number.isSafeInteger(start) || start < 1 || start >= rows.length || cursor !== position(start))) {
+    throw fail("invalid_input", "This history page changed. Refresh the first page.", 400);
+  }
+  // Compare each action label once per search, even on a long scan.
+  const matchingActions = query
+    ? Object.keys(actions).filter(action => matchesHistorySearch(query, action, actions[action]))
+    : null;
+  const requests = [];
+  for (let i = start; i < rows.length; i++) {
+    const { row, search } = rows[i];
+    if (state && row.state !== state) continue;
+    if (matchingActions && !matchingActions.includes(row.action) &&
+        !search.includes(query)) continue;
+    if (requests.length === limit) return { requests, next_cursor: position(i) };
+    requests.push({ ...row });
+  }
+  return { requests, next_cursor: null };
+}
+
 function projection(record, { live = false } = {}) {
   const next = {
     queued: "await-progress", running: "await-progress", "awaiting-account": "complete-account-sign-in",
@@ -30,16 +77,27 @@ export function createModelOperationsService({ store, platform, operatorBindings
   const pending = new Set();
   let pumping = false;
   const active = new Set();
-  const operationHistory = revisionReader(store, async () => {
-    const groups = new Map();
-    for (const record of await store.list()) {
-      const key = JSON.stringify([record.caller_id, record.operator_id]);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(record);
-    }
-    for (const rows of groups.values()) rows.sort((a, b) => a.request.request_id.localeCompare(b.request.request_id));
-    return groups;
+  // Keep one verified journal for this service. Direct recovery by ID never
+  // requires a history page, a successful search, or an index build.
+  const journal = revisionReader(store, async revision => {
+    const records = store.readRecords ? await store.readRecords() :
+      Object.fromEntries((await store.list()).map(record => [record.request.request_id, record]));
+    return { records, revision, groups: null };
   }, () => fail("source_changed", "Operation history changed during this read.", 409));
+
+  async function operationGroup(callerId, operatorId) {
+    const source = await journal();
+    bind(callerId, operatorId);
+    if (!source.groups) {
+      source.groups = new Map();
+      for (const record of Object.values(source.records)) {
+        const key = JSON.stringify([record.caller_id, record.operator_id]);
+        if (!source.groups.has(key)) source.groups.set(key, { records: [], revision: source.revision });
+        source.groups.get(key).records.push(record);
+      }
+    }
+    return source.groups.get(JSON.stringify([callerId, operatorId])) ?? { records: [] };
+  }
   const view = record => projection(record, { live: active.has(record.request.request_id) || pending.has(record.request.request_id) });
   // Coordinate this API process and its single dispatch worker around the
   // existing store's nonblocking inter-process lock. Never hold it over I/O
@@ -233,14 +291,28 @@ export function createModelOperationsService({ store, platform, operatorBindings
       return result;
     },
     async get({ callerId, operatorId, requestId }) {
-      return refreshLogin(own(await store.get(identifier(requestId)), callerId, operatorId));
+      bind(callerId, operatorId);
+      const id = identifier(requestId);
+      const record = store.readRecords ? (await journal()).records[id] : await store.get(id);
+      return refreshLogin(own(record, callerId, operatorId));
     },
-    async list({ callerId, operatorId, limit = 50, cursor = null, q = "", state = null }) {
+    async list({ callerId, operatorId, limit = 50, cursor = null, q = "", state = null, view: projectionType = "full" }) {
       bind(callerId, operatorId);
       if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !isHistorySearch(q) ||
         state !== null && !operationStates.includes(state)) throw fail("invalid_input", "Select a supported search, outcome and page size.", 400);
       const query = q.trim().toLowerCase();
-      const records = (await operationHistory()).get(JSON.stringify([callerId, operatorId])) ?? [];
+      const group = await operationGroup(callerId, operatorId);
+      if (projectionType === "summary") {
+        group.index ??= historyIndex(group.records, group.revision);
+        return summaryPage(group.index, { cursor, limit, query, state, callerId, operatorId });
+      }
+      if (projectionType !== "full") throw fail("invalid_input", "Choose a supported history view.", 400);
+      // Existing consumers page by request id and still verify complete receipts.
+      const records = group.records;
+      if (!group.sorted) {
+        records.sort((a, b) => a.request.request_id.localeCompare(b.request.request_id));
+        group.sorted = true;
+      }
       const start = cursor === null ? 0 : records.findIndex(r => r.request.request_id === cursor) + 1;
       if (cursor !== null && start === 0) throw fail("invalid_input", "The list cursor is not in this caller's records.", 400);
       const matches = [];

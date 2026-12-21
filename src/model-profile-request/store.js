@@ -118,6 +118,12 @@ export function createModelProfileRequestStore({ root }) {
   }
   return {
     transact,
+    // A single private parse for the operations reader. Do not share the
+    // transaction state or use this read to authorize any write.
+    async readRecords() {
+      await initialize();
+      return (await load()).records;
+    },
     async get(requestId) {
       await initialize();
       return structuredClone((await load()).records[requestId] ?? null);

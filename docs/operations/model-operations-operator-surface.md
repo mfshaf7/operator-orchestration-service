@@ -17,12 +17,41 @@ per-model registration queue.
 ## History search and recovery
 
 Profile request lists accept a bounded name or reference search with review and
-implementation filters. Model operation lists accept a bounded model, connection
+implementation filters. Model operation lists accept a bounded action, model, connection
 identifier or reference search with an outcome filter. Both apply filters to the
 authenticated caller's permitted records before taking the next bounded page.
 The exact-original read remains the source for review, operation recovery and
 receipt evidence. An ordinary read failure can retry the same page. A changed
 page position requires a fresh first page.
+
+The Console opens model operation history on demand. It passes
+`view=summary` to the operations list with the selected page size and filters.
+The service sorts by latest recorded event, then request ID. Each row contains
+the request ID, action, outcome, target and time. The cursor binds the caller,
+operator, store revision, page size and filters. Use the original detail route
+to check an outcome. Omitting the view retains full records in the previous
+request ID order. Deploy the service before the Console and roll back the
+Console first. No stored operation is rewritten.
+
+The operation reader holds one verified file revision. It checks caller
+and operator before reading and again before returning the selection.
+It compares file identity, size and modification and change timestamps.
+Readers sharing a revision share the same in-flight load. A changed revision
+during assembly allows one retry. A second change stops the read. A failed
+integrity check returns an error without serving the prior selection.
+
+The full journal is parsed and checked on first use and after replacement.
+The ordered search view is built only on a list request for that caller
+and operator. Exact lookup reads the requested original by ID in the
+verified revision, independently of the list and its filters. The response
+is a copy. Pending account checks still consult Platform. Writes always
+reload their state under the transaction lock. No new storage is required.
+
+The description has a limit of 1,000 characters in both prepared and final
+requests. Validate it before asking for admitted context. A registered
+capability with multiple tasks and no default can supply one permission
+template when Platform confirms a shared output contract. Creating that
+profile grants no immediate execution rights.
 
 ## Experimental API connections
 

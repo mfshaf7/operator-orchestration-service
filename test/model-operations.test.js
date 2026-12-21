@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -213,6 +213,11 @@ test("operation history searches the operator's full collection before paging", 
   const config = loadConfig({ CALLER_ALLOWED_IDS: callerId, CALLER_AUTH_SECRETS_JSON: JSON.stringify({ [callerId]: "console-secret" }) });
   const app = createApp({ config, modelOperationsService: service });
   const prefix = "/v1/model-operations/requests?limit=1&q=SEARCH-PROVIDER&state=completed";
+  const page = await invoke(app, { url: prefix + "&view=summary" });
+  assert.equal(page.code, 200);
+  assert.equal(page.body.requests[0].target, "search-provider");
+  assert.deepEqual(Object.keys(page.body.requests[0]).sort(), ["action", "request_id", "state", "target", "updated_at"]);
+  assert.match(page.body.next_cursor, /^page:/);
   const first = await invoke(app, { url: prefix });
   assert.equal(first.code, 200);
   assert.deepEqual(first.body.requests.map(row => row.request_id), ["case:1"]);
@@ -220,7 +225,7 @@ test("operation history searches the operator's full collection before paging", 
   assert.deepEqual(second.body.requests.map(row => row.request_id), ["case:2"]);
   assert.equal(second.body.next_cursor, null);
   assert.deepEqual((await service.list({ ...identity, q: "search-provider", state: "cancelled" })).requests, []);
-  for (const query of ["state=invalid", "q=search&q=other", "q=" + "x".repeat(161)]) {
+  for (const query of ["state=invalid", "view=unknown", "view=full&view=summary", "q=search&q=other", "q=" + "x".repeat(161)]) {
     assert.equal((await invoke(app, { url: "/v1/model-operations/requests?" + query })).code, 400);
   }
 });
@@ -370,4 +375,100 @@ test("routing readback is retained only for the exact owner revision and digest"
   assert.equal((await service.configuration({ ...identity, revision: 0 })).digest, snapshot.digest);
   await assert.rejects(() => service.configuration({ ...identity, revision: -1 }), { statusCode: 400 });
   await assert.rejects(() => service.configuration({ ...identity, operatorId: "operator:other", revision: 0 }), { statusCode: 403 });
+});
+
+test("history summaries find visible actions, stay scoped and reject obsolete page positions", async () => {
+  const records = [];
+  const store = { revision: async () => String(records.length), list: async () => structuredClone(records) };
+  const service = createModelOperationsService({ store, operatorBindings: { console: operatorId, other: operatorId } });
+  const add = (id, minute, caller = callerId) => records.push({
+    request: request(id, { action: "model.register", input: { backend_id: "managed-codex", model: "sample" } }),
+    caller_id: caller, operator_id: operatorId, state: "completed",
+    history: [{ occurred_at: "2026-01-01T00:" + minute + ":00Z" }],
+  });
+  add("case:a", "01"); add("case:c", "03"); add("case:b", "03"); add("case:hidden", "05", "other");
+  const query = { ...identity, view: "summary", limit: 2, q: "VERIFY model" };
+  const first = await service.list(query);
+  assert.deepEqual(first.requests.map(row => row.request_id), ["case:b", "case:c"]);
+  assert.deepEqual(first.requests[0], { request_id: "case:b", action: "model.register", state: "completed",
+    target: "sample", updated_at: "2026-01-01T00:03:00Z" });
+  const next = { ...query, cursor: first.next_cursor };
+  assert.deepEqual((await service.list(next)).requests.map(row => row.request_id), ["case:a"]);
+  for (const change of [{ q: "codex" }, { limit: 3 }, { state: "cancelled" }, { callerId: "other" }]) {
+    await assert.rejects(service.list({ ...next, ...change }), { code: "model_operations_invalid_input" });
+  }
+  add("case:d", "04");
+  await assert.rejects(service.list(next), { code: "model_operations_invalid_input" });
+  assert.equal((await service.list({ ...query, q: "codex" })).requests[0].request_id, "case:d");
+  assert.deepEqual((await service.list({ ...query, q: "samplemanaged" })).requests, []);
+  assert.deepEqual((await service.list({ ...query, q: "CaSe:A" })).requests.map(row => row.request_id), ["case:a"]);
+});
+
+test("operation detail shares one verified file with pages, rechecks ownership and never serves damaged state", async t => {
+  const { service, store, root } = await fixture(t);
+  await service.create({ ...identity, input: request() });
+  await service.idle();
+  let reads = 0;
+  const readRecords = store.readRecords;
+  store.readRecords = async () => { reads++; return readRecords(); };
+  const list = () => service.list({ ...identity, view: "summary" });
+  const [first, detail] = await Promise.all([list(), read(service)]);
+  assert.equal(detail.state, "completed");
+  assert.equal(first.requests[0].request_id, detail.request_id);
+  detail.history.length = 0;
+  first.requests[0].target = "edited outside the service";
+  assert.ok((await read(service)).history.length > 0);
+  assert.equal((await list()).requests[0].target, "local");
+  await assert.rejects(service.get({ ...identity, callerId: "other", requestId: detail.request_id }), { statusCode: 404 });
+  await assert.rejects(service.get({ ...identity, operatorId: "other", requestId: detail.request_id }), { statusCode: 403 });
+  assert.equal(reads, 1);
+
+  const other = createModelProfileRequestStore({ root });
+  await other.transact(async tx => {
+    const changed = tx.get(detail.request_id);
+    changed.revision++;
+    await tx.put(changed);
+  });
+  assert.equal((await read(service)).revision, detail.revision + 1);
+  assert.equal(reads, 2);
+  const file = path.join(root, "state.json");
+  const saved = await readFile(file);
+  const damaged = JSON.parse(saved);
+  damaged.records[detail.request_id].revision++;
+  await writeFile(file, JSON.stringify(damaged));
+  await Promise.all([read(service), list()].map(op =>
+    assert.rejects(op, { code: "model_profile_request_storage_invalid", statusCode: 503 })));
+  await writeFile(file, saved);
+  assert.equal((await list()).requests[0].request_id, detail.request_id);
+  await rm(file);
+  await assert.rejects(read(service), { statusCode: 404 });
+  assert.deepEqual((await list()).requests, []);
+});
+
+test("a read spanning a journal replacement retries once and checks the current operator before returning", async () => {
+  let revision = 1, reads = 0;
+  const operatorBindings = { console: operatorId };
+  const record = { caller_id: callerId, operator_id: operatorId, request: request(), command: { command_id: "example" },
+    state: "queued", history: [{ occurred_at: "2026-01-01T00:00:00Z" }] };
+  const store = { revision: async () => revision, readRecords: async () => {
+    reads++;
+    const value = { ...record, revision };
+    if (reads === 1) revision++;
+    return { "test:one": value };
+  } };
+  const service = createModelOperationsService({ store, operatorBindings });
+  const detail = await read(service);
+  assert.equal(detail.revision, 2);
+  assert.equal(reads, 2);
+  revision++;
+  const load = store.readRecords;
+  store.readRecords = async () => { const records = await load(); delete operatorBindings.console; return records; };
+  const both = await Promise.allSettled([read(service), service.list({ ...identity, view: "summary" })]);
+  assert.deepEqual(both.map(result => [result.status, result.reason?.statusCode]), [["rejected", 403], ["rejected", 403]]);
+  operatorBindings.console = operatorId;
+  revision++;
+  store.readRecords = async () => { revision++; return load(); };
+  await assert.rejects(read(service), { code: "model_operations_source_changed", statusCode: 409 });
+  store.readRecords = load;
+  assert.equal((await read(service)).revision, revision);
 });

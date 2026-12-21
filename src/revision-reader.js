@@ -11,7 +11,7 @@ export function revisionReader(store, build, changed) {
       if (retained?.revision === revision) return retained.value;
       if (!pending.has(revision)) {
         const load = async () => {
-          const value = await build();
+          const value = await build(revision);
           if (await store.revision() !== revision) return null;
           retained = { revision, value };
           return retained;
