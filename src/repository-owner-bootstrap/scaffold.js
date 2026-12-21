@@ -159,6 +159,7 @@ export function planSourceOwnerVerification({ authority, fetchedBase, profile, a
     }
   }
   const replacements = { [PROFILE]: `${JSON.stringify(selectedProfile, null, 2)}\n`, [SCHEMA]: schemaText };
+  if (Buffer.byteLength(replacements[PROFILE]) > 65_536) fail("The saved verification plan would exceed the source file limit.");
   const validatorPath = "scripts/validate_owner.py";
   const currentValidator = assets[validatorPath].replaceAll("@@OWNER@@", authority.owner_repo);
   const knownLegacyValidator = legacyValidator.replaceAll("@@OWNER@@", authority.owner_repo);

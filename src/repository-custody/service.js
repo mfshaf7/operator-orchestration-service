@@ -3,11 +3,10 @@ import { canonicalDigest } from "../delivery-art/canonical-json.js";
 import { HttpError } from "../errors.js";
 import {
   artifactReference,
-  assertRepositoryCustodyDecision,
+  assertStoredCustodyArtifacts,
   assertRepositoryCustodyReceipt,
   assertRepositoryCustodyRequest,
   assertRepositoryCustodyWorkflowResult,
-  assertRepositoryProviderReadback,
   repositoryCustodyAuthority,
   withArtifactIntegrity,
 } from "./contracts.js";
@@ -147,12 +146,8 @@ function custodyReceipt({
 }
 
 function validateStored(record) {
-  const request = assertRepositoryCustodyRequest(record?.request);
-  const decision = assertRepositoryCustodyDecision(record?.decision);
-  if (record.provider_readback) {
-    assertRepositoryProviderReadback(record.provider_readback);
-  }
-  if (record.receipt) assertRepositoryCustodyReceipt(record.receipt);
+  assertStoredCustodyArtifacts(record);
+  const { request, decision } = record;
   const decisionDigest = decision.integrity.content_digest;
   const readbackDigest = record.provider_readback?.integrity.content_digest;
   const receiptDigest = record.receipt?.integrity.content_digest;
@@ -191,7 +186,42 @@ function validateStored(record) {
       "Stored repository custody state failed integrity validation.",
     );
   }
-  return assertRepositoryCustodyWorkflowResult(record);
+  return record;
+}
+
+// Only immutable facts from verified successful receipts belong in the list.
+// Current registration and permission checks remain separate reads.
+function registerRow(record) {
+  const { request, decision, receipt, provider_operation: operation, provider_readback: provider } = validateStored(record);
+  const creating = request.action === "provision-new";
+  assertAllowedDecision(decision, request);
+  if (record.status !== "succeeded" || record.retryable || record.next_action !== "complete" ||
+      !receipt || !provider || operation.state !== "verified" ||
+      operation.command !== (creating ? "create-provider" : "read-provider") ||
+      request.target.provider !== "github" || request.target.provider_host !== "github.com" ||
+      !/^[1-9][0-9]*$/.test(operation.provider_repository_id) ||
+      !readbackMatches(request, provider, operation.provider_repository_id) ||
+      !exactMatch(provider.credential_binding_ref, request.authority.credential_binding_ref) ||
+      (creating ? provider.visibility !== request.provisioning.visibility :
+        request.action !== "link-existing" || provider.applied_provisioning !== null) ||
+      receipt.action !== request.action || receipt.custody.before !== "unrecorded" ||
+      receipt.custody.after !== (creating ? "provisioned" : "linked") ||
+      receipt.custody.workspace_owner_ref !== request.requested_custody.workspace_owner_ref ||
+      !exactMatch(receipt.repository_identity, provider.repository_identity)) {
+    throw new HttpError(503, "repository_custody_state_invalid", "The stored repository does not match its verified setup.");
+  }
+  return {
+    action: request.action, request_id: request.request_id,
+    workspace_owner_ref: request.requested_custody.workspace_owner_ref,
+    custody_kind: request.requested_custody.custody_kind,
+    description: request.provisioning?.description ?? null,
+    provider_repository_id: provider.repository_identity.provider_repository_id,
+    owner: provider.canonical_owner, name: provider.canonical_name, url: provider.canonical_url,
+    visibility: provider.visibility, observed_at: provider.observed_at,
+    completed_at: receipt.completed_at, receipt_id: receipt.receipt_id,
+    workspace_intake: receipt.downstream_handoffs.workspace_intake,
+    active_inventory: receipt.downstream_handoffs.active_inventory,
+  };
 }
 
 function storeFailure(error) {
@@ -554,6 +584,16 @@ export function createRepositoryCustodyService({
     },
     async list({ cursor = null, limit = 25, ...selection } = {}) {
       try {
+        if (selection.view === "register-rows") {
+          if (selection.callerId !== "governance-operations-console") {
+            throw new HttpError(403, "repository_register_forbidden", "Use the Console to read this register.");
+          }
+          if (selection.providerRepositoryId !== undefined || selection.proposalId !== undefined) {
+            throw new HttpError(400, "repository_custody_page_invalid", "The repository register cannot select request history.");
+          }
+          const page = store.list({cursor, limit, view:"register"}, registerRow);
+          return {schema_version: 1, view: "register-rows", records: page.records, next_cursor: page.next_cursor};
+        }
         const page = store.list({ cursor, limit, ...selection });
         return {
           schema_version: 1,

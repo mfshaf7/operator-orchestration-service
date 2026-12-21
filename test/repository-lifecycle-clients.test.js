@@ -88,3 +88,20 @@ test("provider lifecycle client rejects personal, missing, and unadmitted author
     (error) => error.code === "repository_provider_destination_not_admitted",
   );
 });
+
+test("a changed provider version or unknown archive state never sends PATCH", async () => {
+  for (const archived of [false, undefined, true]) {
+    const methods = [];
+    const client = createGitHubRepositoryLifecycleClient({
+      clock: lifecycleClock, installationToken: "lifecycle-token",
+      fetchImpl: async (_, options) => {
+        methods.push(options.method ?? "GET");
+        return Response.json({id:123456789, owner:{login:"example-owner"}, name:"example-repository", archived},
+          {headers:{etag:"changed-after-approval"}});
+      },
+    });
+    await assert.rejects(client.setArchived(lifecycleRequest(),true), error =>
+      error.code === (archived === undefined ? "repository_provider_state_unknown" : "repository_lifecycle_state_stale"));
+    assert.deepEqual(methods, ["GET"]);
+  }
+});

@@ -58,6 +58,19 @@ export function createWgcfRepositoryLifecycleClient({
   });
 
   return {
+    async impact(repositoryId, action) {
+      const report = await transport.request(
+        `/v1/readiness/repository-lifecycle/impact/${repositoryId}/${action}`, {method: "GET"},
+      );
+      if (report?.repository_id !== repositoryId || report.action !== action ||
+          !Number.isSafeInteger(report.finding_count) || !Number.isSafeInteger(report.blocking_finding_count) ||
+          report.blocking_finding_count < 0 || report.blocking_finding_count > report.finding_count ||
+          !/^sha256:[a-f0-9]{64}$/.test(report.impact_assessment_ref?.digest) ||
+          report.impact_assessment_ref?.uri !== "wgcf://repository-lifecycle/impact/" + report.impact_assessment_ref.digest.slice(7)) {
+        throw invalid("Repository impact could not be verified.");
+      }
+      return report;
+    },
     async evaluate(input) {
       const request = assertRepositoryLifecycleRequest(input);
       const issued = assertEnvelope(

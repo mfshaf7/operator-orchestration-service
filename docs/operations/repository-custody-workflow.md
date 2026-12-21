@@ -201,6 +201,24 @@ history; cursors for indexed views bind their read selection. Reads leave GitHub
 original requests unchanged and grant no downstream authority. Source envelopes include
 the selected read view.
 
+The Console uses `view=register-rows` to search the same repositories.
+The response includes setup facts and the original request and receipt IDs.
+It omits approval, decision and credential references. Use the original
+request for inspection and keep current registration checks separate.
+
+The service rereads the selected files every time. An unchanged file with the
+same content digest can reuse its previously verified list fields in the same
+process. No other operation reads those saved fields. The process keeps at most
+10,000 entries per store with a maximum serialized size of 1,536 bytes each.
+Larger entries still display and require verification again. Process restart
+clears this memory. The existing lookup on disk contains no additional fields.
+If a read fails, check the original request before retrying. Never repeat the
+creation or link to rebuild the list.
+
+Deploy the service before the Console. During rollback, restore the previous
+Console first. The existing full register and request history work in both
+versions. No new credential, database or startup task is required.
+
 Original requests remain authoritative. The first register traversal builds a
 disposable lookup in `register-index-v1.json` under the existing private custody
 directory. It holds request and provider identifiers, correlation, status,

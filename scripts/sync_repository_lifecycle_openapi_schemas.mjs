@@ -179,8 +179,9 @@ async function examples() {
         return operation({
           aggregate: repositoryState,
           currentRequest: requestState,
-          putAggregate(value) {
+          putTerminal(value, result) {
             repositoryState = structuredClone(value);
+            requestState = structuredClone(result);
           },
           putRequest(value) {
             requestState = structuredClone(value);
@@ -224,11 +225,55 @@ const error = (description) => ({
   description,
   content: { "application/json": { schema: { $ref: "#/components/schemas/RepositoryLifecycleErrorV1" } } },
 });
+synchronized = upsertOpenApiPath(synchronized, "/v1/repository-lifecycle/reviews/github/{repository_id}/{action}", {
+  get: {
+    tags: ["Repository Lifecycle"],
+    summary: "Review repository access, current GitHub version and registered dependencies",
+    description: "Read-only. Requires the exact selected repository and returns no credential.",
+    operationId: "reviewRepositoryLifecycleAction",
+    security,
+    parameters: [
+      {name:"repository_id", in:"path", required:true, schema:{type:"string", pattern:"^[1-9][0-9]{0,31}$"}},
+      {name:"action", in:"path", required:true, schema:{type:"string",enum:["archive-provider","unarchive-provider"]}},
+    ],
+    responses: {
+      200: {description:"Current action and recorded dependencies.",content:{"application/json":{
+        example: {
+          repository_id: "123456789", action: "archive-provider",
+          full_name: "example-owner/example-repository", provider_version: "etag-before",
+          binding_digest: "sha256:" + "6".repeat(64),
+          impact_assessment_ref: {
+            uri: "wgcf://repository-lifecycle/impact/" + "2".repeat(64),
+            digest: "sha256:" + "2".repeat(64),
+          },
+          finding_count: 0, blocking_finding_count: 0,
+          consumers: {repos: 0, products: 0, components: 0},
+        },
+        schema:{
+        type:"object", additionalProperties:false,
+        required:["action","repository_id","full_name","provider_version","binding_digest","impact_assessment_ref",
+          "finding_count","blocking_finding_count","consumers"],
+        properties:{action:{type:"string"},repository_id:{type:"string"},full_name:{type:"string"},
+          provider_version:{type:"string"},binding_digest:{type:"string"},impact_assessment_ref:{type:"object",
+            required:["digest","uri"],properties:{digest:{type:"string"},uri:{type:"string"}}},
+          finding_count:{type:"integer",minimum:0},blocking_finding_count:{type:"integer",minimum:0},
+          consumers:{type:"object",required:["repos","components","products"],additionalProperties:{type:"integer",minimum:0}}},
+      }}}},
+      403: error("Caller or repository not permitted."),
+      409: error("Repository changed or has no matching grant."),
+      503: error("Review is unavailable."),
+    },
+    "x-oos-owner": "operator-orchestration-service",
+    "x-oos-primary-caller": "governance-operations-console",
+    "x-oos-surface": "operator-facing",
+    "x-oos-workflow-family": "repository-lifecycle",
+  },
+});
 synchronized = upsertOpenApiPath(synchronized, "/v1/repository-lifecycle/requests", {
   post: {
     tags: ["Repository Lifecycle"],
     summary: "Execute one approved repository lifecycle action",
-    description: "Consumes an exact WGCF decision, checkpoints before mutation, reads back provider or workspace truth, and records an immutable receipt without hard deletion or downstream mutation.",
+    description: "The Console may submit archive-provider or unarchive-provider. OOS verifies the exact WGCF decision and GitHub version, then records provider readback and an immutable receipt. Registration changes belong to Workspace Registry.",
     operationId: "executeRepositoryLifecycleCommand",
     security,
     requestBody: {

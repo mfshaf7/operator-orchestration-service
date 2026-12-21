@@ -62,7 +62,9 @@ test("one lifecycle mutation holds one generation while the next operation reads
   f.put("ghs_first");
   const client = createGitHubRepositoryLifecycleClient({ installationTokenFile: f.path, installationToken: "stale",
     fetchImpl: async (_, options) => { tokens.push(options.headers.Authorization); f.put("ghs_second"); return response(); } });
-  const request = { request_id: "lifecycle:test", repository_identity: { provider: "github", provider_host: "github.com", provider_repository_id: "12" } };
+  const request = { request_id: "lifecycle:test", action: "archive-provider",
+    current_state: {provider_version: '"v1"', provider_lifecycle_state: "active"},
+    target: {provider_lifecycle_state: "archived"}, repository_identity: { provider: "github", provider_host: "github.com", provider_repository_id: "12" } };
   await client.setArchived(request, true);
   assert.deepEqual(tokens, ["Bearer ghs_first", "Bearer ghs_first", "Bearer ghs_first"]);
   await client.read(request);

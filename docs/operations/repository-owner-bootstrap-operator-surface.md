@@ -247,7 +247,7 @@ cannot fabricate a passing receipt or silently grant broader source authority.
 ## Configure application verification later
 
 In Repository Control, select an active source-only repository and choose
-**Application verification**. Load its actual current plan. Choose manual
+**Verification plan**. Load its actual current plan. Choose manual
 checks, existing automated tests, or both. Review the exact change and continue
 the retained source request through authorization, source inspection, acceptance,
 publication, human review, merge and close. Use the original pending request
@@ -255,7 +255,22 @@ after an interruption. Saving instructions records no completed test result.
 
 This reuses `POST .../preparations` with explicit
 `operation: configure-verification`. A null profile is read-only inspection;
-a changed profile produces a finite reviewed source plan. The authoritative
+a changed profile requires the inspected `expected_profile_digest`. A
+mismatch returns `repository_owner_bootstrap_plan_stale` before a replacement
+plan is prepared. Reopen the saved plan and reconcile the draft. Existing
+preparation and approval checks still bind the reviewed source through
+confirmation. The formatted profile must fit the 65,536 byte file limit.
+
+For Delivery, `POST /v1/repository-owner-bootstrap/manual-checks` accepts only
+`owner_repo`. It is an authenticated read using the existing operator binding.
+The latest successful setup for that operator selects the custody request.
+The service checks current source eligibility, repository identity, profile
+digest and temporary read revocation. It returns only the repository, plan
+digest and manual steps with a schema version. Do not log or send those
+steps to a model. Delivery verifies the plan again when submitting observations.
+The read never runs commands or writes completion records.
+
+The authoritative
 reference is the exact active Inventory entry, never an invented Proposed
 Intake entry. Suspended, retired, shared/control and Security-bound owners
 are excluded from this source-only adapter. Independent source-validation

@@ -42,11 +42,22 @@ test("expired, missing, duplicate and invalid account configurations never borro
 
 test("lifecycle remains explicitly repository-scoped rather than gaining account-wide write access", () => {
   const configured = settings();
-  configured.connections[0].grants.lifecycle = {...configured.connections[0].grants.provisioning, repository_id: "123"};
+  const lifecycleRef = {uri:"platform-engineering://github-connections/company/lifecycle", digest:ref("d").digest};
+  const grant = {installation_id:"33", token:"ghs_lifecycle", expires_at:"2026-11-05T01:00:00Z",
+    credential_binding_ref:lifecycleRef, repository_id:"123"};
+  configured.connections[1].grants.lifecycle = grant;
   const value = repositoryConnections(JSON.stringify(configured), {clock: now});
-  assert.equal(value.resolveBinding("lifecycle", ref("a"), "123").repository_id, "123");
-  assert.throws(() => value.resolveBinding("lifecycle", ref("a"), "999"), {code:"repository_connection_repository_denied"});
-  delete configured.connections[0].grants.lifecycle.repository_id;
+  assert.equal(value.resolveBinding("lifecycle", lifecycleRef, "123").repository_id, "123");
+  assert.equal(value.projection().connections[1].lifecycle_repository_id, "123");
+  assert.equal(value.projection().connections[0].lifecycle_repository_id, undefined);
+  assert.throws(() => value.resolveBinding("lifecycle", lifecycleRef, "999"), {code:"repository_connection_repository_denied"});
+  assert.throws(() => value.resolveBinding("lifecycle", ref("b"), "123"), {code:"repository_connection_binding_mismatch"});
+  delete configured.connections[1].grants.lifecycle;
+  configured.connections[0].grants.lifecycle = grant;
+  assert.throws(() => repositoryConnections(JSON.stringify(configured)), {code:"repository_connections_invalid"});
+  delete configured.connections[0].grants.lifecycle;
+  configured.connections[1].grants.lifecycle = grant;
+  delete grant.repository_id;
   assert.throws(() => repositoryConnections(JSON.stringify(configured)), {code:"repository_connections_invalid"});
 });
 

@@ -164,11 +164,16 @@ test("active verification loads the actual current plan and requires an exact re
   assert.equal(inspect.existing_owner_controls.evidence_profile.application_verification.mode, "unconfigured");
   const profile = structuredClone(inspect.existing_owner_controls.evidence_profile);
   profile.application_verification = { mode: "manual", manual_checks: [{ id: "add-task", action: "Add task", expected_result: "Task appears" }] };
-  const prepared = await active.service.prepare({ callerId, operatorId, input: { ...input, evidence_profile: profile } });
+  const change = { ...input, evidence_profile: profile, expected_profile_digest: inspect.existing_owner_controls.evidence_profile_digest };
+  for (const expected_profile_digest of [undefined, canonicalDigest("a later edit")]) {
+    await assert.rejects(active.service.prepare({ callerId, operatorId, input: { ...change, expected_profile_digest } }),
+      { code: "repository_owner_bootstrap_plan_stale" });
+  }
+  const prepared = await active.service.prepare({ callerId, operatorId, input: change });
   assert.ok(active.sourcePaths[1].includes("scripts/validate_owner.py"));
   assert.equal(prepared.operation, "configure-verification"); assert.equal(prepared.plan.intake_entry_ref, null);
   assert.equal(prepared.plan.requires_workflow_permission, false);
   assert.ok(prepared.plan.files.filter(file => file.action !== "unchanged").every(file => ["contracts/delivery-art-work-session/evidence-profile.json", "contracts/delivery-art-work-session/evidence-profile.schema.json", "contracts/delivery-art-work-session/source-bootstrap.json", "scripts/validate_owner.py"].includes(file.path)));
   await active.service.verify({ callerId, operatorId, preparation: prepared });
-  await assert.rejects(active.service.prepare({ callerId, operatorId, input: { ...input, with_ci: true, evidence_profile: profile } }));
+  await assert.rejects(active.service.prepare({ callerId, operatorId, input: { ...change, with_ci: true } }));
 });

@@ -2,18 +2,16 @@
 
 ## Purpose
 
-OOS owns the guarded workflow for changing an already-custodied repository's
-workspace owner, provider archive state, or workspace-record state. It consumes
-the exact durable WGCF decision, checkpoints before mutation, reads back the
-result, and emits a terminal receipt plus immutable history.
+OOS verifies the WGCF decision, checkpoints the approved change before
+execution, verifies GitHub state and retains the result and receipt.
 
 ## Supported Actions
 
-- `transfer-workspace-custody`
-- `archive-provider`
-- `unarchive-provider`
-- `retire-workspace-record`
-- `restore-workspace-record`
+The Console can request `archive-provider` and `unarchive-provider` when
+enabled. Historical `transfer-workspace-custody`, `retire-workspace-record`
+and `restore-workspace-record` events remain readable. The command endpoint
+rejects new requests for these actions. Workspace Registry owns registration
+changes.
 
 Provider ownership transfer and hard deletion are not supported. Impact
 assessment never rewrites downstream consumers; every receipt records
@@ -21,11 +19,12 @@ assessment never rewrites downstream consumers; every receipt records
 
 ## API
 
+- `GET /v1/repository-lifecycle/reviews/github/{repository_id}/{action}`
 - `POST /v1/repository-lifecycle/requests`
 - `GET /v1/repository-lifecycle/requests/{request_id}`
 - `GET /v1/repository-lifecycle/repositories/{provider}/{provider_repository_id}`
 
-All routes require caller-specific OOS authentication. The Console calls OOS;
+All routes require the authenticated Console caller. The Console calls OOS;
 the browser does not call WGCF or GitHub directly.
 
 ## State And Recovery
@@ -36,12 +35,15 @@ persist a pre-mutation checkpoint. On retry, OOS reads fresh provider truth: a
 completed target is reconciled without repeating the mutation, unchanged truth
 permits one retry, and conflicting truth fails closed.
 
-Workspace transitions update only the OOS-owned lifecycle aggregate. Every
+A later receipt blocks recovery of a superseded failure. Every
 terminal attempt adds an immutable history entry and receipt. Reversals are new
 requests linked to the earlier receipt; history is never rewritten.
 
 ## Activation
 
-Source and sandbox conformance are complete under ART `#1051`. Normal runtime
-remains disabled until Console integration `#1053` and the composed operating
-evidence satisfy the activation contract.
+Source and sandbox conformance under ART `#1051` do not authorize writes.
+The manifest pins the 21 December 2026 Security review for archive and
+restore in `dev-integration` only. The Platform must also verify the composed
+release, the matching control fabric review and the dedicated connection.
+The operator decides each action in the Console. The service stays off by
+default. See the [operating procedure](../operations/repository-lifecycle-workflow.md).

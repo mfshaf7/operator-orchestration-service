@@ -40,6 +40,15 @@ export function createRepositoryOwnerBootstrapStore({ root }) {
     }
   }
   return {
+    latestCompletedForOperator(callerId, operatorId, ownerRepo) {
+      let latest = null;
+      for (const record of scan()) {
+        if (record.state !== "succeeded" || record.caller_id !== callerId ||
+            record.operator_id !== operatorId || record.binding.owner_repo !== ownerRepo) continue;
+        if (!latest || record.updated_at > latest.updated_at) latest = record;
+      }
+      return latest;
+    },
     latestCompletedForOwner(ownerRepo, providerRepository) {
       let latest = null;
       for (const record of scan()) {

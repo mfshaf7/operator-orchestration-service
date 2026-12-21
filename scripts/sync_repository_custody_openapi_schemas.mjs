@@ -223,6 +223,33 @@ synchronized = upsertOpenApiComponent(synchronized, "RepositoryCustodyErrorV1", 
   additionalProperties: false,
 });
 
+const text = { type: "string", minLength: 1 };
+const handoff = { enum: ["not-requested", "request-available", "separate-action-required"] };
+const rowFields = {
+  action: { enum: ["link-existing", "provision-new"] },
+  request_id: { type:"string", pattern:"^repository-custody-request:[A-Za-z0-9._:-]+$" },
+  workspace_owner_ref: text,
+  custody_kind: { enum: ["dedicated-owner-repo", "shared-owner-repo", "external-repo", "incubation-repo"] },
+  description: {oneOf:[{...text, maxLength:350},{type:"null"}]},
+  provider_repository_id: {type:"string",pattern:"^[1-9][0-9]*$"},
+  owner: text, name: text, url: {type:"string",format:"uri"},
+  visibility: {enum:["public","internal","private"]},
+  observed_at: {type:"string",format:"date-time"},
+  completed_at: {type:"string",format:"date-time"},
+  receipt_id: { type:"string", pattern:"^repository-custody-receipt:[A-Za-z0-9._:-]+$" },
+  workspace_intake: handoff, active_inventory: handoff,
+};
+synchronized = upsertOpenApiComponent(synchronized, "RepositoryRegisterRowV1", {
+  type: "object", required: Object.keys(rowFields), properties: rowFields, additionalProperties: false,
+});
+const registerPage = {
+  type: "object", required: ["schema_version", "view", "records", "next_cursor"], additionalProperties: false,
+  properties: {
+    schema_version: {const:1}, view: {const:"register-rows"},
+    records: {type:"array",maxItems:25,items:{$ref:"#/components/schemas/RepositoryRegisterRowV1"}},
+    next_cursor: {oneOf:[{type:"string",pattern:"^[a-f0-9]{64}$"},{type:"null"}]},
+  },
+};
 const sample = examples();
 const security = [{ CallerIdHeader: [], CallerSecretHeader: [] }];
 const errorResponse = (description) => ({
@@ -233,20 +260,20 @@ synchronized = upsertOpenApiPath(synchronized, "/v1/repository-custody/requests"
   get: {
     tags: ["Repository Custody"],
     summary: "List retained repository custody requests",
-    description: "Reads at most 25 canonical results. The register view selects the latest successful result per immutable provider repository; request history remains independently pageable and can be scoped to a repository or Proposal. No provider or downstream mutation occurs.",
+    description: "Reads up to 25 results. The register selects the latest success per provider repository. The Console-only register-rows view returns the same order with verified fields only and disallows history filters. Requests and register retain full results. No mutation occurs.",
     operationId: "listRepositoryCustodyResults",
     security,
     parameters: [
       { name: "cursor", in: "query", required: false, schema: { type: "string", pattern: "^[a-f0-9]{64}$" } },
       { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 25, default: 25 } },
-      { name: "view", in: "query", required: false, schema: { type: "string", enum: ["requests", "register"], default: "requests" } },
+      { name: "view", in: "query", required: false, schema: { type: "string", enum: ["requests", "register", "register-rows"], default: "requests" } },
       { name: "provider_repository_id", in: "query", required: false, schema: { type: "string", pattern: "^[1-9][0-9]*$" } },
       { name: "proposal_id", in: "query", required: false, schema: { type: "string", pattern: "^idea-[1-9][0-9]*$" } },
     ],
     responses: {
       200: {
-        description: "One canonical page of retained custody workflow results.",
-        content: { "application/json": { schema: {
+        description: "One page of full results or verified register rows.",
+        content: { "application/json": { schema: {oneOf: [registerPage, {
           type: "object",
           required: ["schema_version", "records", "next_cursor"],
           properties: {
@@ -255,7 +282,7 @@ synchronized = upsertOpenApiPath(synchronized, "/v1/repository-custody/requests"
             next_cursor: { oneOf: [{ type: "string", pattern: "^[a-f0-9]{64}$" }, { type: "null" }] },
           },
           additionalProperties: false,
-        }, example: { schema_version: 1, records: [{ ...sample.result, replayed: true }], next_cursor: null } } },
+        }]}, example: { schema_version: 1, records: [{ ...sample.result, replayed: true }], next_cursor: null } } },
       },
       400: errorResponse("Page cursor, limit, or filter is invalid."),
       403: errorResponse("Caller identity is not bound to a caller-specific credential."),

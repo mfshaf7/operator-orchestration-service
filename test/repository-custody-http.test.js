@@ -176,3 +176,27 @@ test("provider lookup is authenticated, bounded and read-only",async()=>{
  assert.equal((await execute(other,{method:"GET",url:"/v1/repository-custody/provider-repository?owner=org&name=repo",callerId:"other-operator",callerSecret:"other-secret"})).statusCode,403);
  assert.equal(calls.length,1);
 });
+
+test("the register rows view requires Console access and cannot select a different history", async () => {
+  const calls = [];
+  const app = createApp({ config: loadConfig({
+    CALLER_ALLOWED_IDS: "governance-operations-console,other-operator",
+    CALLER_AUTH_SECRETS_JSON: JSON.stringify({"governance-operations-console":"console-secret","other-operator":"other-secret"}),
+  }), deliveryService:{}, ideaService:{}, openProjectClient:{},
+  repositoryCustodyService:{ async list(input) {
+    calls.push(input);
+    return {schema_version:1, view:"register-rows", records:[], next_cursor:null};
+  }}});
+  const url = "/v1/repository-custody/requests?view=register-rows";
+  assert.equal((await execute(app,{method:"GET",url,callerSecret:"wrong"})).statusCode,401);
+  assert.equal((await execute(app,{method:"GET",url,callerId:"other-operator",callerSecret:"other-secret"})).statusCode,403);
+  for (const extra of ["&view=requests","&provider_repository_id=123","&proposal_id=idea-2"]) {
+    assert.equal((await execute(app,{method:"GET",url:url+extra})).statusCode,400);
+  }
+  assert.equal(calls.length,0);
+  const page = await execute(app,{method:"GET",url});
+  assert.equal(page.statusCode,200);
+  assert.equal(page.body.view,"register-rows");
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].view,"register-rows");
+});

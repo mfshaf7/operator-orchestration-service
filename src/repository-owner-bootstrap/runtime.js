@@ -32,7 +32,7 @@ export function createRepositoryOwnerBootstrapFacade({ service, preparations, op
       await service.ownerReadiness({ ...selection, providerRepository: authority.provider_repository });
       return { schema_version: 1, owner_repo: input.owner_repo, custody_request_id: input.custody_request_id, ready: true };
     },
-    ...Object.fromEntries(["create", "list", "read", "draft", "start", "materializeExisting", "cancelUnapplied", "accept", "recover", "publish", "review", "merge", "close"]
+    ...Object.fromEntries(["manualChecks", "create", "list", "read", "draft", "start", "materializeExisting", "cancelUnapplied", "accept", "recover", "publish", "review", "merge", "close"]
       .map(method => [method, args => service[method](identified(args))])),
     prepareSourceCredential: args => service.prepareSourceCredential(args),
     verifySourceCredential: args => service.verifySourceCredential(args),

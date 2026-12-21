@@ -639,6 +639,10 @@ function normalizeRegexRoute(literal) {
   if (pattern.startsWith("/v1/repository-custody/requests/")) {
     return pattern.replace("[^/]+", "{request_id}");
   }
+  if (pattern.startsWith("/v1/repository-lifecycle/reviews/github/")) {
+    return pattern.replace("[1-9][0-9]{0,31}", "{repository_id}")
+      .replace("(archive-provider|unarchive-provider)", "{action}");
+  }
   if (pattern.startsWith("/v1/repository-lifecycle/requests/")) {
     return pattern.replace("[^/]+", "{request_id}");
   }

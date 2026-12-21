@@ -27,7 +27,8 @@ export function repositoryConnections(raw, { clock = () => new Date() } = {}) {
       for (const [role, grant] of Object.entries(item.grants)) {
         if (!grant || typeof grant.token !== "string" || !grant.token.startsWith("ghs_") ||
             !decimal.test(grant.installation_id) || !binding(grant.credential_binding_ref) ||
-            !Number.isFinite(Date.parse(grant.expires_at)) || role === "lifecycle" && !decimal.test(grant.repository_id)) throw invalid();
+            !Number.isFinite(Date.parse(grant.expires_at)) || role === "lifecycle" &&
+            (item.account_type !== "organization" || typeof grant.repository_id !== "string" || !decimal.test(grant.repository_id))) throw invalid();
       }
     }
   } catch { throw invalid(); }
@@ -37,6 +38,7 @@ export function repositoryConnections(raw, { clock = () => new Date() } = {}) {
       return { schema_version: 1, default_connection_id: value.default_connection_id,
         connections: value.connections.map(item => ({ id: item.id, account: item.account, account_id: item.account_id,
           account_type: item.account_type, capabilities: Object.fromEntries(roles.map(role => [role, current(item.grants[role])])),
+          ...(current(item.grants.lifecycle) ? { lifecycle_repository_id: item.grants.lifecycle.repository_id } : {}),
           credential_bindings: Object.fromEntries(roles.filter(role => current(item.grants[role])).map(role => [role, item.grants[role].credential_binding_ref])),
         })) };
     },
