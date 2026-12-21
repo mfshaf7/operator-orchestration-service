@@ -769,3 +769,74 @@ test("unsupported workspace identifiers stop before readiness or provider work",
     } finally {h.cleanup();}
   }
 });
+
+test("register rows keep verified creation and link facts without approval or credential references", async () => {
+  for (const factory of [harness, provisioningHarness]) {
+    const fixture = factory();
+    try {
+      const callerId = "governance-operations-console";
+      const result = await fixture.service.execute({ callerId, input: fixture.request });
+      assert.equal(result.status, "succeeded");
+      const prior = fixture.calls.length;
+      const read = () => fixture.service.list({ callerId, view: "register-rows" });
+      const page = await read();
+      const { request, provider_readback: provider, receipt } = result;
+      assert.deepEqual(page, {
+        schema_version: 1, view: "register-rows", next_cursor: null,
+        records: [{
+          action: request.action, request_id: request.request_id,
+          workspace_owner_ref: request.requested_custody.workspace_owner_ref,
+          custody_kind: request.requested_custody.custody_kind,
+          description: request.provisioning?.description ?? null,
+          provider_repository_id: provider.repository_identity.provider_repository_id,
+          owner: provider.canonical_owner, name: provider.canonical_name,
+          url: provider.canonical_url, visibility: provider.visibility, observed_at: provider.observed_at,
+          completed_at: receipt.completed_at, receipt_id: receipt.receipt_id,
+          workspace_intake: receipt.downstream_handoffs.workspace_intake,
+          active_inventory: receipt.downstream_handoffs.active_inventory,
+        }],
+      });
+      const original = structuredClone(page);
+      page.records[0].name = "untrusted";
+      assert.deepEqual(await read(), original);
+      assert.equal((await fixture.service.list({view:"register"})).records[0].receipt.receipt_id, receipt.receipt_id);
+      assert.equal(fixture.calls.length, prior);
+      const directory = path.join(fixture.root, "records");
+      const file = path.join(directory, readdirSync(directory)[0]);
+      const data = readFileSync(file, "utf8");
+      const changed = JSON.parse(data);
+      changed.receipt.integrity.content_digest = "sha256:" + "0".repeat(64);
+      writeFileSync(file, JSON.stringify(changed));
+      await assert.rejects(read(), {code:"repository_custody_integrity_invalid"});
+      writeFileSync(file, data);
+      assert.deepEqual(await read(), original);
+      assert.equal(fixture.calls.length, prior);
+    } finally { fixture.cleanup(); }
+  }
+});
+
+test("register reads revalidate every nested artifact even after a good read", async () => {
+  const fixture = harness();
+  try {
+    const callerId = "governance-operations-console";
+    await fixture.service.execute({callerId, input:fixture.request});
+    const directory = path.join(fixture.root, "records");
+    const file = path.join(directory, readdirSync(directory)[0]);
+    const source = JSON.parse(readFileSync(file, "utf8"));
+    const fetch = () => fixture.service.list({callerId, view:"register-rows"});
+    const expected = await fetch();
+    for (const key of ["request","decision","provider_readback","receipt"]) {
+      const edited = structuredClone(source);
+      const digest = "sha256:"+"0".repeat(64);
+      if (key === "request") edited.request.request_digest = digest;
+      else edited[key].integrity.content_digest = digest;
+      writeFileSync(file,JSON.stringify(edited));
+      await assert.rejects(fetch(), {code:key==="request" ? "repository_custody_request_digest_invalid" : "repository_custody_integrity_invalid"});
+      writeFileSync(file,JSON.stringify({...source,[key]:{...source[key],extra:"unexpected"}}));
+      await assert.rejects(fetch(), {code:"repository_custody_contract_invalid"});
+    }
+    writeFileSync(file,JSON.stringify(source));
+    assert.deepEqual(await fetch(),expected);
+    assert.deepEqual((await fixture.service.project(source.request.request_id)).receipt, source.receipt);
+  } finally { fixture.cleanup(); }
+});

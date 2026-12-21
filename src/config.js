@@ -625,7 +625,9 @@ export function loadConfig(
       providerSandbox: parseBoolean(env.OOS_REPOSITORY_PROVIDER_SANDBOX),
     },
     repositoryLifecycle: {
+      profile: env.OOS_RUNTIME_PROFILE,
       enabled: parseBoolean(env.OOS_REPOSITORY_LIFECYCLE_ENABLED),
+      historyEnabled: parseBoolean(env.OOS_REPOSITORY_LIFECYCLE_HISTORY_ENABLED),
       stateRoot: env.OOS_REPOSITORY_LIFECYCLE_STATE_ROOT?.trim() || undefined,
       wgcfBaseUrl:
         env.WGCF_REPOSITORY_LIFECYCLE_BASE_URL ??

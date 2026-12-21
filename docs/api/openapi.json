@@ -9542,7 +9542,7 @@
           "Repository Custody"
         ],
         "summary": "List retained repository custody requests",
-        "description": "Reads at most 25 canonical results. The register view selects the latest successful result per immutable provider repository; request history remains independently pageable and can be scoped to a repository or Proposal. No provider or downstream mutation occurs.",
+        "description": "Reads up to 25 results. The register selects the latest success per provider repository. The Console-only register-rows view returns the same order with verified fields only and disallows history filters. Requests and register retain full results. No mutation occurs.",
         "operationId": "listRepositoryCustodyResults",
         "security": [
           {
@@ -9579,7 +9579,8 @@
               "type": "string",
               "enum": [
                 "requests",
-                "register"
+                "register",
+                "register-rows"
               ],
               "default": "requests"
             }
@@ -9605,40 +9606,80 @@
         ],
         "responses": {
           "200": {
-            "description": "One canonical page of retained custody workflow results.",
+            "description": "One page of full results or verified register rows.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "schema_version",
-                    "records",
-                    "next_cursor"
-                  ],
-                  "properties": {
-                    "schema_version": {
-                      "const": 1
-                    },
-                    "records": {
-                      "type": "array",
-                      "maxItems": 25,
-                      "items": {
-                        "$ref": "#/components/schemas/RepositoryCustodyWorkflowResultV1"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "schema_version",
+                        "view",
+                        "records",
+                        "next_cursor"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "schema_version": {
+                          "const": 1
+                        },
+                        "view": {
+                          "const": "register-rows"
+                        },
+                        "records": {
+                          "type": "array",
+                          "maxItems": 25,
+                          "items": {
+                            "$ref": "#/components/schemas/RepositoryRegisterRowV1"
+                          }
+                        },
+                        "next_cursor": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
                       }
                     },
-                    "next_cursor": {
-                      "oneOf": [
-                        {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
+                    {
+                      "type": "object",
+                      "required": [
+                        "schema_version",
+                        "records",
+                        "next_cursor"
+                      ],
+                      "properties": {
+                        "schema_version": {
+                          "const": 1
                         },
-                        {
-                          "type": "null"
+                        "records": {
+                          "type": "array",
+                          "maxItems": 25,
+                          "items": {
+                            "$ref": "#/components/schemas/RepositoryCustodyWorkflowResultV1"
+                          }
+                        },
+                        "next_cursor": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
-                      ]
+                      },
+                      "additionalProperties": false
                     }
-                  },
-                  "additionalProperties": false
+                  ]
                 },
                 "example": {
                   "schema_version": 1,
@@ -10501,7 +10542,7 @@
           "Repository Lifecycle"
         ],
         "summary": "Execute one approved repository lifecycle action",
-        "description": "Consumes an exact WGCF decision, checkpoints before mutation, reads back provider or workspace truth, and records an immutable receipt without hard deletion or downstream mutation.",
+        "description": "The Console may submit archive-provider or unarchive-provider. OOS verifies the exact WGCF decision and GitHub version, then records provider readback and an immutable receipt. Registration changes belong to Workspace Registry.",
         "operationId": "executeRepositoryLifecycleCommand",
         "security": [
           {
@@ -10561,7 +10602,7 @@
                 "authority": {
                   "policy_profile_ref": {
                     "uri": "repo://workspace-governance/contracts/repository-custody.yaml",
-                    "digest": "sha256:2e50df2e22bc233bf7abbf119a814a21c31b52659a9478f34ae4fb410e1f9f4f"
+                    "digest": "sha256:3743465948524d9b07c30a729658106eed168d84f11f5d00d5f657a1feb99824"
                   },
                   "approval_ref": {
                     "uri": "https://workspace-governance.local/approvals/archive-example-001",
@@ -10580,7 +10621,7 @@
                   "causation_id": null
                 },
                 "idempotency_key": "repository-lifecycle-archive-example-001",
-                "request_digest": "sha256:97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7"
+                "request_digest": "sha256:8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7"
               }
             }
           }
@@ -10642,7 +10683,7 @@
                     "authority": {
                       "policy_profile_ref": {
                         "uri": "repo://workspace-governance/contracts/repository-custody.yaml",
-                        "digest": "sha256:2e50df2e22bc233bf7abbf119a814a21c31b52659a9478f34ae4fb410e1f9f4f"
+                        "digest": "sha256:3743465948524d9b07c30a729658106eed168d84f11f5d00d5f657a1feb99824"
                       },
                       "approval_ref": {
                         "uri": "https://workspace-governance.local/approvals/archive-example-001",
@@ -10661,7 +10702,7 @@
                       "causation_id": null
                     },
                     "idempotency_key": "repository-lifecycle-archive-example-001",
-                    "request_digest": "sha256:97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7"
+                    "request_digest": "sha256:8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7"
                   },
                   "status": "succeeded",
                   "replayed": false,
@@ -10671,8 +10712,8 @@
                     "artifact_type": "repository_lifecycle_decision",
                     "decision_id": "repository-lifecycle-decision:0123456789abcdef01234567",
                     "request_ref": {
-                      "uri": "wgcf://requests/repository-lifecycle/97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7.json",
-                      "digest": "sha256:97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7"
+                      "uri": "wgcf://requests/repository-lifecycle/8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7.json",
+                      "digest": "sha256:8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7"
                     },
                     "evaluated_at": "2026-08-30T03:00:00.000Z",
                     "policy_version": "repository-lifecycle/v1",
@@ -10714,12 +10755,12 @@
                     "integrity": {
                       "canonicalization": "RFC8785",
                       "algorithm": "sha256",
-                      "content_digest": "sha256:f329e2d949fd716e3daa4642f939d355dbb2e051939e82768bd7b4f07a8a17d2"
+                      "content_digest": "sha256:b2364135e47ba6a3c2c45e2b734ba0820c195f64d9c286d37b1d66eebfe05343"
                     }
                   },
                   "decision_ref": {
                     "uri": "wgcf://decisions/repository-lifecycle/0123456789abcdef01234567.json",
-                    "digest": "sha256:f329e2d949fd716e3daa4642f939d355dbb2e051939e82768bd7b4f07a8a17d2"
+                    "digest": "sha256:b2364135e47ba6a3c2c45e2b734ba0820c195f64d9c286d37b1d66eebfe05343"
                   },
                   "operation": {
                     "command": "archive-provider",
@@ -10763,12 +10804,12 @@
                     "artifact_type": "repository_lifecycle_receipt",
                     "receipt_id": "repository-lifecycle-receipt:archive-example-001:1",
                     "request_ref": {
-                      "uri": "wgcf://requests/repository-lifecycle/97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7.json",
-                      "digest": "sha256:97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7"
+                      "uri": "wgcf://requests/repository-lifecycle/8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7.json",
+                      "digest": "sha256:8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7"
                     },
                     "decision_ref": {
                       "uri": "wgcf://decisions/repository-lifecycle/0123456789abcdef01234567.json",
-                      "digest": "sha256:f329e2d949fd716e3daa4642f939d355dbb2e051939e82768bd7b4f07a8a17d2"
+                      "digest": "sha256:b2364135e47ba6a3c2c45e2b734ba0820c195f64d9c286d37b1d66eebfe05343"
                     },
                     "provider_readback_ref": {
                       "uri": "oos://readbacks/repository-lifecycle/archive-example-001-6cb2549b063caad594f4e7e9374f5c23efcd9d721deaa219b7bb65176aa919ed.json",
@@ -10817,7 +10858,7 @@
                     "reversal_of_receipt_ref": null,
                     "history_event_ref": {
                       "uri": "oos://events/repository-lifecycle/archive-example-001-1.json",
-                      "digest": "sha256:279c89c4a9a8b1f2c0d16557fa7877f2e50e0031c730d565b7656cee27a5dbfb"
+                      "digest": "sha256:b3e490251c0cb41921fcf85f85d6ebe39af610976828337e5e30d9f012410385"
                     },
                     "downstream_mutation": "none",
                     "workflow_status": "succeeded",
@@ -10827,12 +10868,12 @@
                     "integrity": {
                       "canonicalization": "RFC8785",
                       "algorithm": "sha256",
-                      "content_digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                      "content_digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                     }
                   },
                   "receipt_ref": {
-                    "uri": "oos://receipts/repository-lifecycle/1-4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7.json",
-                    "digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                    "uri": "oos://receipts/repository-lifecycle/1-648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00.json",
+                    "digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                   },
                   "audit": {
                     "schema_version": 1,
@@ -10863,8 +10904,8 @@
                       "blocker_disposition": null
                     },
                     "latest_terminal_receipt_ref": {
-                      "uri": "oos://receipts/repository-lifecycle/1-4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7.json",
-                      "digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                      "uri": "oos://receipts/repository-lifecycle/1-648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00.json",
+                      "digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                     },
                     "history": [
                       {
@@ -10872,8 +10913,8 @@
                         "outcome": "succeeded",
                         "completed_at": "2026-08-30T03:00:00.000Z",
                         "receipt_ref": {
-                          "uri": "oos://receipts/repository-lifecycle/1-4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7.json",
-                          "digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                          "uri": "oos://receipts/repository-lifecycle/1-648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00.json",
+                          "digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                         },
                         "reversal_of_receipt_ref": null
                       }
@@ -10881,7 +10922,7 @@
                     "integrity": {
                       "canonicalization": "RFC8785",
                       "algorithm": "sha256",
-                      "content_digest": "sha256:1e4022009a52a011ef97bd5f136155093ae1b6e95f1c971de9131b67e3a9c88d"
+                      "content_digest": "sha256:05e3509b9f22b4039350e8c03e24e913b77fa0e33cd82ed8124d60fc2b858204"
                     }
                   },
                   "failure": null,
@@ -11034,7 +11075,7 @@
                     "authority": {
                       "policy_profile_ref": {
                         "uri": "repo://workspace-governance/contracts/repository-custody.yaml",
-                        "digest": "sha256:2e50df2e22bc233bf7abbf119a814a21c31b52659a9478f34ae4fb410e1f9f4f"
+                        "digest": "sha256:3743465948524d9b07c30a729658106eed168d84f11f5d00d5f657a1feb99824"
                       },
                       "approval_ref": {
                         "uri": "https://workspace-governance.local/approvals/archive-example-001",
@@ -11053,7 +11094,7 @@
                       "causation_id": null
                     },
                     "idempotency_key": "repository-lifecycle-archive-example-001",
-                    "request_digest": "sha256:97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7"
+                    "request_digest": "sha256:8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7"
                   },
                   "status": "succeeded",
                   "replayed": true,
@@ -11063,8 +11104,8 @@
                     "artifact_type": "repository_lifecycle_decision",
                     "decision_id": "repository-lifecycle-decision:0123456789abcdef01234567",
                     "request_ref": {
-                      "uri": "wgcf://requests/repository-lifecycle/97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7.json",
-                      "digest": "sha256:97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7"
+                      "uri": "wgcf://requests/repository-lifecycle/8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7.json",
+                      "digest": "sha256:8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7"
                     },
                     "evaluated_at": "2026-08-30T03:00:00.000Z",
                     "policy_version": "repository-lifecycle/v1",
@@ -11106,12 +11147,12 @@
                     "integrity": {
                       "canonicalization": "RFC8785",
                       "algorithm": "sha256",
-                      "content_digest": "sha256:f329e2d949fd716e3daa4642f939d355dbb2e051939e82768bd7b4f07a8a17d2"
+                      "content_digest": "sha256:b2364135e47ba6a3c2c45e2b734ba0820c195f64d9c286d37b1d66eebfe05343"
                     }
                   },
                   "decision_ref": {
                     "uri": "wgcf://decisions/repository-lifecycle/0123456789abcdef01234567.json",
-                    "digest": "sha256:f329e2d949fd716e3daa4642f939d355dbb2e051939e82768bd7b4f07a8a17d2"
+                    "digest": "sha256:b2364135e47ba6a3c2c45e2b734ba0820c195f64d9c286d37b1d66eebfe05343"
                   },
                   "operation": {
                     "command": "archive-provider",
@@ -11155,12 +11196,12 @@
                     "artifact_type": "repository_lifecycle_receipt",
                     "receipt_id": "repository-lifecycle-receipt:archive-example-001:1",
                     "request_ref": {
-                      "uri": "wgcf://requests/repository-lifecycle/97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7.json",
-                      "digest": "sha256:97e9636fb74a91089decf3f0773c253b17e3f75c723127b5d99b56c6ca7121e7"
+                      "uri": "wgcf://requests/repository-lifecycle/8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7.json",
+                      "digest": "sha256:8425a0108b690e34458d3a18527c10516d6262cfbb2f21c3128f14d545b674f7"
                     },
                     "decision_ref": {
                       "uri": "wgcf://decisions/repository-lifecycle/0123456789abcdef01234567.json",
-                      "digest": "sha256:f329e2d949fd716e3daa4642f939d355dbb2e051939e82768bd7b4f07a8a17d2"
+                      "digest": "sha256:b2364135e47ba6a3c2c45e2b734ba0820c195f64d9c286d37b1d66eebfe05343"
                     },
                     "provider_readback_ref": {
                       "uri": "oos://readbacks/repository-lifecycle/archive-example-001-6cb2549b063caad594f4e7e9374f5c23efcd9d721deaa219b7bb65176aa919ed.json",
@@ -11209,7 +11250,7 @@
                     "reversal_of_receipt_ref": null,
                     "history_event_ref": {
                       "uri": "oos://events/repository-lifecycle/archive-example-001-1.json",
-                      "digest": "sha256:279c89c4a9a8b1f2c0d16557fa7877f2e50e0031c730d565b7656cee27a5dbfb"
+                      "digest": "sha256:b3e490251c0cb41921fcf85f85d6ebe39af610976828337e5e30d9f012410385"
                     },
                     "downstream_mutation": "none",
                     "workflow_status": "succeeded",
@@ -11219,12 +11260,12 @@
                     "integrity": {
                       "canonicalization": "RFC8785",
                       "algorithm": "sha256",
-                      "content_digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                      "content_digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                     }
                   },
                   "receipt_ref": {
-                    "uri": "oos://receipts/repository-lifecycle/1-4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7.json",
-                    "digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                    "uri": "oos://receipts/repository-lifecycle/1-648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00.json",
+                    "digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                   },
                   "audit": {
                     "schema_version": 1,
@@ -11255,8 +11296,8 @@
                       "blocker_disposition": null
                     },
                     "latest_terminal_receipt_ref": {
-                      "uri": "oos://receipts/repository-lifecycle/1-4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7.json",
-                      "digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                      "uri": "oos://receipts/repository-lifecycle/1-648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00.json",
+                      "digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                     },
                     "history": [
                       {
@@ -11264,8 +11305,8 @@
                         "outcome": "succeeded",
                         "completed_at": "2026-08-30T03:00:00.000Z",
                         "receipt_ref": {
-                          "uri": "oos://receipts/repository-lifecycle/1-4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7.json",
-                          "digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                          "uri": "oos://receipts/repository-lifecycle/1-648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00.json",
+                          "digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                         },
                         "reversal_of_receipt_ref": null
                       }
@@ -11273,7 +11314,7 @@
                     "integrity": {
                       "canonicalization": "RFC8785",
                       "algorithm": "sha256",
-                      "content_digest": "sha256:1e4022009a52a011ef97bd5f136155093ae1b6e95f1c971de9131b67e3a9c88d"
+                      "content_digest": "sha256:05e3509b9f22b4039350e8c03e24e913b77fa0e33cd82ed8124d60fc2b858204"
                     }
                   },
                   "failure": null,
@@ -11416,8 +11457,8 @@
                     "blocker_disposition": null
                   },
                   "latest_terminal_receipt_ref": {
-                    "uri": "oos://receipts/repository-lifecycle/1-4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7.json",
-                    "digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                    "uri": "oos://receipts/repository-lifecycle/1-648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00.json",
+                    "digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                   },
                   "history": [
                     {
@@ -11425,8 +11466,8 @@
                       "outcome": "succeeded",
                       "completed_at": "2026-08-30T03:00:00.000Z",
                       "receipt_ref": {
-                        "uri": "oos://receipts/repository-lifecycle/1-4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7.json",
-                        "digest": "sha256:4366c9588d44f86d6afc3d67231e488807a501f57ffd58fc5f07c1ce16e932c7"
+                        "uri": "oos://receipts/repository-lifecycle/1-648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00.json",
+                        "digest": "sha256:648670576fed1b58d74ea9bba50ce78fceda81ca1c88a04e93f7621bbd41fe00"
                       },
                       "reversal_of_receipt_ref": null
                     }
@@ -11434,7 +11475,7 @@
                   "integrity": {
                     "canonicalization": "RFC8785",
                     "algorithm": "sha256",
-                    "content_digest": "sha256:1e4022009a52a011ef97bd5f136155093ae1b6e95f1c971de9131b67e3a9c88d"
+                    "content_digest": "sha256:05e3509b9f22b4039350e8c03e24e913b77fa0e33cd82ed8124d60fc2b858204"
                   }
                 }
               }
@@ -29842,7 +29883,7 @@
                     "template": {
                       "id": "source-owner-bootstrap-v1",
                       "owner_repo": "operator-orchestration-service",
-                      "digest": "sha256:a6186e5a163cedc8064f1ac227a543409c7fa57f6994c5df1cfcc2111552f2dc"
+                      "digest": "sha256:4c71cbdfe8544e6bbf4b694dfdfdfb519d6972ba8f8e075302476b2bd907c70d"
                     },
                     "evidence_profile_digest": "sha256:8438250fbbde2e71f39a71041334bdd1f37977d182e97e57744a6ee239822cbe",
                     "application_markers": [
@@ -29904,9 +29945,9 @@
                         "path": "contracts/delivery-art-work-session/source-bootstrap.json",
                         "action": "create",
                         "mode": "100644",
-                        "content": "{\n  \"schema_version\": 1,\n  \"owner_repo\": \"example-owner-source\",\n  \"template\": {\n    \"id\": \"source-owner-bootstrap-v1\",\n    \"owner_repo\": \"operator-orchestration-service\",\n    \"digest\": \"sha256:a6186e5a163cedc8064f1ac227a543409c7fa57f6994c5df1cfcc2111552f2dc\"\n  },\n  \"provider_repository\": {\n    \"provider\": \"github\",\n    \"provider_repository_id\": \"123456789\",\n    \"full_name\": \"example-organization/example-owner-source\"\n  },\n  \"intake_entry_ref\": {\n    \"id\": \"repo:example-owner-source\",\n    \"version\": 1,\n    \"digest\": \"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n  },\n  \"evidence_profile_digest\": \"sha256:8438250fbbde2e71f39a71041334bdd1f37977d182e97e57744a6ee239822cbe\",\n  \"application_markers\": [\n    \"app/main.mjs\"\n  ],\n  \"app_acceptance\": false,\n  \"inventory_admission\": false,\n  \"runtime_activation\": false\n}\n",
+                        "content": "{\n  \"schema_version\": 1,\n  \"owner_repo\": \"example-owner-source\",\n  \"template\": {\n    \"id\": \"source-owner-bootstrap-v1\",\n    \"owner_repo\": \"operator-orchestration-service\",\n    \"digest\": \"sha256:4c71cbdfe8544e6bbf4b694dfdfdfb519d6972ba8f8e075302476b2bd907c70d\"\n  },\n  \"provider_repository\": {\n    \"provider\": \"github\",\n    \"provider_repository_id\": \"123456789\",\n    \"full_name\": \"example-organization/example-owner-source\"\n  },\n  \"intake_entry_ref\": {\n    \"id\": \"repo:example-owner-source\",\n    \"version\": 1,\n    \"digest\": \"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n  },\n  \"evidence_profile_digest\": \"sha256:8438250fbbde2e71f39a71041334bdd1f37977d182e97e57744a6ee239822cbe\",\n  \"application_markers\": [\n    \"app/main.mjs\"\n  ],\n  \"app_acceptance\": false,\n  \"inventory_admission\": false,\n  \"runtime_activation\": false\n}\n",
                         "expected_digest": null,
-                        "content_digest": "sha256:e6f9ba19a7447c211b13452a2a7e0cba89dfb4a8d024807d21118793a34142e6"
+                        "content_digest": "sha256:620a5765de96cf7fb73622cbc90d410588dd1e57c748a1bf70787e706f317c7d"
                       },
                       {
                         "path": "Makefile",
@@ -29945,7 +29986,7 @@
                     "app_import": false,
                     "canonical_mutation": false,
                     "runtime_activation": false,
-                    "plan_digest": "sha256:8593a1515c1b02d502e433c13354bc9c9eda84fc00ab5b75d01ebc90e2be62d8"
+                    "plan_digest": "sha256:359410775b89b2b476b490e4f73a1fdc8fab8541552d213f49a0e462e53c1b7d"
                   },
                   "authorization": "preparation-only",
                   "credential_issued": true,
@@ -29956,7 +29997,7 @@
                   "checkout_created": false,
                   "canonical_mutation": false,
                   "runtime_activation": false,
-                  "preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1"
+                  "preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e"
                 }
               }
             }
@@ -30172,7 +30213,7 @@
                     ]
                   }
                 },
-                "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                 "workflow_approval_ref": null,
                 "requested_at": "2026-10-19T10:00:00.000Z"
               }
@@ -30247,7 +30288,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -30522,7 +30563,7 @@
                           ]
                         }
                       },
-                      "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                      "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                       "workflow_approval_ref": null,
                       "requested_at": "2026-10-19T10:00:00.000Z"
                     },
@@ -30595,7 +30636,7 @@
                             ]
                           }
                         },
-                        "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                        "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                         "workflow_approval_ref": null,
                         "requested_at": "2026-10-19T10:00:00.000Z"
                       },
@@ -30865,7 +30906,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -31364,7 +31405,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -31616,7 +31657,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -31872,7 +31913,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -32127,7 +32168,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -32383,7 +32424,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -32641,7 +32682,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -32899,7 +32940,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -33157,7 +33198,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -33410,7 +33451,7 @@
                         ]
                       }
                     },
-                    "expected_preparation_digest": "sha256:e45bc89c2be940be696a31e4f94c954cbca1f31cb4cfbc74301d3667e0476af1",
+                    "expected_preparation_digest": "sha256:8a4740f60bef6502ce1cc6f400f9c59ab5d8fa085284bcb40299ec4b00e2a81e",
                     "workflow_approval_ref": null,
                     "requested_at": "2026-10-19T10:00:00.000Z"
                   },
@@ -44372,6 +44413,378 @@
         "x-oos-primary-caller": "openclaw-telegram-enhanced",
         "x-oos-surface": "operator-facing",
         "x-oos-workflow-family": "idea-workflow"
+      }
+    },
+    "/v1/repository-lifecycle/reviews/github/{repository_id}/{action}": {
+      "get": {
+        "tags": [
+          "Repository Lifecycle"
+        ],
+        "summary": "Review repository access, current GitHub version and registered dependencies",
+        "description": "Read-only. Requires the exact selected repository and returns no credential.",
+        "operationId": "reviewRepositoryLifecycleAction",
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "repository_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,31}$"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "archive-provider",
+                "unarchive-provider"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current action and recorded dependencies.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "repository_id": "123456789",
+                  "action": "archive-provider",
+                  "full_name": "example-owner/example-repository",
+                  "provider_version": "etag-before",
+                  "binding_digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+                  "impact_assessment_ref": {
+                    "uri": "wgcf://repository-lifecycle/impact/2222222222222222222222222222222222222222222222222222222222222222",
+                    "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+                  },
+                  "finding_count": 0,
+                  "blocking_finding_count": 0,
+                  "consumers": {
+                    "repos": 0,
+                    "products": 0,
+                    "components": 0
+                  }
+                },
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "action",
+                    "repository_id",
+                    "full_name",
+                    "provider_version",
+                    "binding_digest",
+                    "impact_assessment_ref",
+                    "finding_count",
+                    "blocking_finding_count",
+                    "consumers"
+                  ],
+                  "properties": {
+                    "action": {
+                      "type": "string"
+                    },
+                    "repository_id": {
+                      "type": "string"
+                    },
+                    "full_name": {
+                      "type": "string"
+                    },
+                    "provider_version": {
+                      "type": "string"
+                    },
+                    "binding_digest": {
+                      "type": "string"
+                    },
+                    "impact_assessment_ref": {
+                      "type": "object",
+                      "required": [
+                        "digest",
+                        "uri"
+                      ],
+                      "properties": {
+                        "digest": {
+                          "type": "string"
+                        },
+                        "uri": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "finding_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "blocking_finding_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "consumers": {
+                      "type": "object",
+                      "required": [
+                        "repos",
+                        "components",
+                        "products"
+                      ],
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller or repository not permitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryLifecycleErrorV1"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Repository changed or has no matching grant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryLifecycleErrorV1"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Review is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryLifecycleErrorV1"
+                }
+              }
+            }
+          }
+        },
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "repository-lifecycle"
+      }
+    },
+    "/v1/repository-owner-bootstrap/manual-checks": {
+      "post": {
+        "tags": [
+          "Repository Owner Bootstrap"
+        ],
+        "security": [
+          {
+            "CallerIdHeader": [],
+            "CallerSecretHeader": []
+          }
+        ],
+        "x-oos-owner": "operator-orchestration-service",
+        "x-oos-primary-caller": "governance-operations-console",
+        "x-oos-surface": "operator-facing",
+        "x-oos-workflow-family": "repository-owner-bootstrap",
+        "operationId": "ownerBootstrapManualChecks",
+        "summary": "Read manual checks for Delivery evidence",
+        "description": "Read the active repository plan through the operator’s completed setup. No approval, source change or test result is created.",
+        "requestBody": {
+          "required": true,
+          "description": "Exact registered repository.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "owner_repo": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                  }
+                },
+                "required": [
+                  "owner_repo"
+                ]
+              },
+              "example": {
+                "owner_repo": "example-owner-source"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current manual instructions without automated commands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "schema_version": {
+                      "const": 1
+                    },
+                    "owner_repo": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                    },
+                    "profile_digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    },
+                    "manual_checks": {
+                      "$ref": "#/components/schemas/OwnerBootstrapEvidenceProfile/properties/application_verification/properties/manual_checks"
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "owner_repo",
+                    "profile_digest",
+                    "manual_checks"
+                  ]
+                },
+                "example": {
+                  "schema_version": 1,
+                  "owner_repo": "example-owner-source",
+                  "profile_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "manual_checks": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Exact authentication, current authority, approval, source, recovery or activation prerequisite is not satisfied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "repository_owner_bootstrap_unavailable",
+                  "message": "Inspect the named prerequisite; no fallback is authorized.",
+                  "details": null
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -96965,6 +97378,10 @@
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9._-]*$"
           },
+          "expected_profile_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
           "custody_request_id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,255}$"
@@ -97011,7 +97428,32 @@
           "application_markers",
           "with_ci",
           "decision_ref"
-        ]
+        ],
+        "if": {
+          "required": [
+            "operation"
+          ],
+          "properties": {
+            "operation": {
+              "const": "configure-verification"
+            },
+            "evidence_profile": {
+              "type": "object"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "expected_profile_digest"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "expected_profile_digest"
+            ]
+          }
+        }
       },
       "OwnerBootstrapPlan": {
         "type": "object",
@@ -111055,6 +111497,112 @@
           }
         },
         "x-oos-canonical-schema": "contracts/proposal-workflow/overview-result.schema.json"
+      },
+      "RepositoryRegisterRowV1": {
+        "type": "object",
+        "required": [
+          "action",
+          "request_id",
+          "workspace_owner_ref",
+          "custody_kind",
+          "description",
+          "provider_repository_id",
+          "owner",
+          "name",
+          "url",
+          "visibility",
+          "observed_at",
+          "completed_at",
+          "receipt_id",
+          "workspace_intake",
+          "active_inventory"
+        ],
+        "properties": {
+          "action": {
+            "enum": [
+              "link-existing",
+              "provision-new"
+            ]
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^repository-custody-request:[A-Za-z0-9._:-]+$"
+          },
+          "workspace_owner_ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "custody_kind": {
+            "enum": [
+              "dedicated-owner-repo",
+              "shared-owner-repo",
+              "external-repo",
+              "incubation-repo"
+            ]
+          },
+          "description": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 350
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_repository_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "internal",
+              "private"
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receipt_id": {
+            "type": "string",
+            "pattern": "^repository-custody-receipt:[A-Za-z0-9._:-]+$"
+          },
+          "workspace_intake": {
+            "enum": [
+              "not-requested",
+              "request-available",
+              "separate-action-required"
+            ]
+          },
+          "active_inventory": {
+            "enum": [
+              "not-requested",
+              "request-available",
+              "separate-action-required"
+            ]
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

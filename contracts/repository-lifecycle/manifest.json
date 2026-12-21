@@ -2,15 +2,27 @@
   "schema_version": 1,
   "source": {
     "repo": "workspace-governance",
-    "commit": "965b41961bb1d12e1380af57b1ac303a72e9ef67"
+    "commit": "f5e06f3c6c480ffe3d48a79f24dfe84c8d0d0e8f"
   },
   "authority": {
     "uri": "repo://workspace-governance/contracts/repository-custody.yaml",
-    "sha256": "2e50df2e22bc233bf7abbf119a814a21c31b52659a9478f34ae4fb410e1f9f4f"
+    "sha256": "3743465948524d9b07c30a729658106eed168d84f11f5d00d5f657a1feb99824"
   },
   "policy_version": "repository-lifecycle/v1",
   "runtime_activation": {
-    "enabled": false,
+    "enabled": true,
+    "allowed_runtime_profile": "dev-integration",
+    "active_capabilities": [
+      "archive-provider",
+      "unarchive-provider"
+    ],
+    "security_review": {
+      "repo": "security-architecture",
+      "path": "docs/reviews/components/2026-12-21-repository-lifecycle.md",
+      "decision": "approved-with-findings",
+      "commit": "37aa36c3f6bf11abb3c0ab42427989aeb1286352",
+      "content_sha256": "9e243cff8f41f625e1149486b813f812f4c3ffe74b992e8af946f5d675833694"
+    },
     "required_work_item_refs": [
       "openproject://work_packages/1052",
       "openproject://work_packages/1059",

@@ -89,3 +89,20 @@ test("bootstrap OpenAPI DTOs retain strict inputs and separate source-only prepa
   assert.equal(projection({ ...ownerBootstrapExamples.projection, app_acceptance: true }), false);
   assert.equal(projection({ ...ownerBootstrapExamples.projection, inventory_admission: true }), false);
 });
+
+test("loading manual checks forwards the bound operator and permits no anonymous read", async () => {
+  const url = "/v1/repository-owner-bootstrap/manual-checks";
+  const args = [];
+  const plan = { schema_version: 1, owner_repo: "sample-owner", profile_digest: "sha256:" + "a".repeat(64), manual_checks: [] };
+  const facade = createRepositoryOwnerBootstrapFacade({
+    operatorBindings: { [caller]: operator }, preparations: {},
+    service: { manualChecks: async input => { args.push(input); return plan; } },
+  });
+  const app = createApp({ config: config(), repositoryOwnerBootstrapService: facade });
+  const body = JSON.stringify({ owner_repo: plan.owner_repo });
+  assert.equal((await invoke(app, { url, body, secret: "" })).code, 401);
+  const response = await invoke(app, { url, body });
+  assert.equal(response.code, 200);
+  assert.deepEqual(response.body, plan);
+  assert.deepEqual(args, [{ callerId: caller, operatorId: operator, requestId: null, input: JSON.parse(body) }]);
+});

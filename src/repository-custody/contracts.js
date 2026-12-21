@@ -69,9 +69,9 @@ function details(validate) {
 }
 
 function contentProjection(artifact) {
-  const projection = structuredClone(artifact);
-  if (projection.integrity) delete projection.integrity.content_digest;
-  return projection;
+  if (!artifact.integrity) return artifact;
+  const { content_digest, ...integrity } = artifact.integrity;
+  return { ...artifact, integrity };
 }
 
 export function artifactReference(uri, artifact) {
@@ -88,6 +88,10 @@ export function assertRepositoryCustodyArtifact(artifactType, value, label) {
       validate ? details(validate) : [],
     );
   }
+  return checkIntegrity(value, label);
+}
+
+function checkIntegrity(value, label) {
   if (
     value.integrity &&
     value.integrity.content_digest !== canonicalDigest(contentProjection(value))
@@ -107,8 +111,11 @@ export function assertRepositoryCustodyRequest(value) {
     value,
     "Repository custody request",
   );
-  const projection = structuredClone(request);
-  delete projection.request_digest;
+  return checkRequestDigest(request);
+}
+
+function checkRequestDigest(request) {
+  const { request_digest, ...projection } = request;
   if (request.request_digest !== canonicalDigest(projection)) {
     throw new HttpError(
       400,
@@ -149,6 +156,17 @@ export function assertRepositoryCustodyWorkflowResult(value) {
     value,
     "Repository custody workflow result",
   );
+}
+
+// The workflow result schema already references all four artifact schemas.
+// Stored records also require independent evidence integrity checks. Never
+// trust an embedded digest just because the complete result is well formed.
+export function assertStoredCustodyArtifacts(record) {
+  assertRepositoryCustodyWorkflowResult(record);
+  checkRequestDigest(record.request);
+  checkIntegrity(record.decision, "Repository custody decision");
+  if (record.provider_readback) checkIntegrity(record.provider_readback, "Repository provider readback");
+  if (record.receipt) checkIntegrity(record.receipt, "Repository custody receipt");
 }
 
 export function repositoryCustodyAuthority() {

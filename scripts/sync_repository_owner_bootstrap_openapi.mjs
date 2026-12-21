@@ -68,9 +68,11 @@ const basicProjectionFields = Object.keys(projectionFields).filter(key => !["ope
 export const ownerBootstrapSchemas = {
   OwnerBootstrapEvidenceProfile: localSchema(profile, "OwnerBootstrapEvidenceProfile"),
   OwnerBootstrapChangeSet: localSchema(changeSet, "OwnerBootstrapChangeSet"),
-  OwnerBootstrapPreparationInput: closed({ owner_repo: owner, custody_request_id: id, evidence_profile: nullable(ref("OwnerBootstrapEvidenceProfile")), operation: { enum: ["bootstrap", "configure-verification"] },
+  OwnerBootstrapPreparationInput: { ...closed({ owner_repo: owner, expected_profile_digest: digest, custody_request_id: id, evidence_profile: nullable(ref("OwnerBootstrapEvidenceProfile")), operation: { enum: ["bootstrap", "configure-verification"] },
     application_markers: { type: "array", minItems: 0, maxItems: 48, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 255 } },
     with_ci: { type: "boolean" }, decision_ref: id }, ["owner_repo", "custody_request_id", "evidence_profile", "application_markers", "with_ci", "decision_ref"]),
+    if: { required: ["operation"], properties: { operation: { const: "configure-verification" }, evidence_profile: { type: "object" } } },
+    then: { required: ["expected_profile_digest"] }, else: { not: { required: ["expected_profile_digest"] } } },
   OwnerBootstrapPlan: closed({ schema_version: { const: 1 }, workflow_id: { const: "repository-owner-bootstrap-plan" }, owner_repo: owner,
     operation: { const: "configure-verification" }, inventory_entry_ref: entry, provider_repository: provider, intake_entry_ref: nullable(entry), fetched_base: commit, template, evidence_profile_digest: digest,
     application_markers: { type: "array", minItems: 0, maxItems: 48, items: { type: "string" } }, ci_selected: { type: "boolean" },
@@ -151,6 +153,16 @@ const post = (name, schema, example, output = "OwnerBootstrapProjection", result
     content: { "application/json": { schema: ref(schema), example } } }, responses: responses(output, result, status) });
 const paths = {
   "/v1/repository-owner-bootstrap/preparations": { post: { ...post("Prepare", "OwnerBootstrapPreparationInput", input, "OwnerBootstrapPreparation", preparation), parameters: [] } },
+  "/v1/repository-owner-bootstrap/manual-checks": { post: {
+    ...common, operationId: "ownerBootstrapManualChecks", summary: "Read manual checks for Delivery evidence",
+    description: "Read the active repository plan through the operator’s completed setup. No approval, source change or test result is created.",
+    requestBody: { required: true, description: "Exact registered repository.", content: { "application/json": {
+      schema: closed({owner_repo:owner}), example:{owner_repo:ownerName} } } },
+    responses: { ...errors, 200: { description: "Current manual instructions without automated commands.", content: { "application/json": {
+      schema: closed({schema_version:{const:1}, owner_repo:owner, profile_digest:digest,
+        manual_checks:ref("OwnerBootstrapEvidenceProfile/properties/application_verification/properties/manual_checks")}),
+      example:{schema_version:1,owner_repo:ownerName,profile_digest:sha,manual_checks:[]} } } } },
+  } },
   "/v1/repository-owner-bootstrap/controls-readiness": { post: {
     ...common, operationId: "ownerBootstrapCheckControls", summary: "Verify current completed source controls for an onboarding review",
     description: "Uses the exact recorded custody and source-only authority to recheck the existing owner proof and current main. Creates no setup, checkout or registration.",

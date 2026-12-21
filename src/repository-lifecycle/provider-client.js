@@ -117,6 +117,9 @@ export function createGitHubRepositoryLifecycleClient({
         body?.owner?.type !== (account.accountType === "personal" ? "User" : "Organization"))) {
       throw new HttpError(409, "repository_provider_identity_mismatch", "The lifecycle repository belongs to a different connected GitHub account.");
     }
+    if (typeof body?.archived !== "boolean" || body.disabled === true) {
+      throw new HttpError(409, "repository_provider_state_unknown", "GitHub did not confirm an available repository.");
+    }
     if (String(body?.id ?? "") !== id || !body?.owner?.login || !body?.name) {
       throw new HttpError(409, "repository_provider_identity_mismatch", "Provider readback does not match immutable repository identity.");
     }
@@ -136,8 +139,29 @@ export function createGitHubRepositoryLifecycleClient({
 
   return {
     read,
+    async review(repositoryId, action) {
+      const matches = connected?.projection().connections.filter(c => c.lifecycle_repository_id === repositoryId);
+      if (matches?.length !== 1) throw new HttpError(409, "repository_connection_not_ready",
+        "This repository needs a dedicated GitHub connection for archiving.");
+      const binding = matches[0].credential_bindings.lifecycle;
+      const observed = await read({
+        request_id: "repository-lifecycle-request:review",
+        repository_identity: {provider: "github", provider_repository_id: repositoryId},
+        authority: {provider_credential_binding_ref: binding},
+      });
+      if (observed.provider_lifecycle_state !== (action === "archive-provider" ? "active" : "archived")) {
+        throw new HttpError(409, "repository_lifecycle_state_stale", "GitHub status changed. Reopen the repository.");
+      }
+      return {observed, binding};
+    },
     async setArchived(request, archived) {
       const before = await read(request);
+      if (before.provider_version !== request.current_state.provider_version ||
+          before.provider_lifecycle_state !== request.current_state.provider_lifecycle_state ||
+          request.target.provider_lifecycle_state !== (archived ? "archived" : "active") ||
+          archived !== (request.action === "archive-provider")) {
+        throw new HttpError(409, "repository_lifecycle_state_stale", "GitHub changed after review. Review the action again.");
+      }
       const response = await providerRequest(
         `${baseUrl}/repos/${encodeURIComponent(before.coordinates.owner)}/${encodeURIComponent(before.coordinates.name)}`,
         {

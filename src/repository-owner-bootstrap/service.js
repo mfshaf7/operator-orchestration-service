@@ -261,6 +261,33 @@ export function createRepositoryOwnerBootstrapService({ callerOperatorBindings, 
     });
   };
   return {
+    async manualChecks({ callerId, operatorId, input }) {
+      identity(callerId, operatorId);
+      active();
+      closed(input, ["owner_repo"]);
+      const owner = input.owner_repo;
+      if (typeof owner !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(owner)) {
+        throw fail("command_invalid", "Choose one registered repository.", { statusCode: 400 });
+      }
+      // A retained request selects custody only. Instructions must come from current,
+      // eligible source, never the draft, an old receipt, or browser-supplied text.
+      const original = store.latestCompletedForOperator(callerId, operatorId, owner);
+      if (!original) throw fail("owner_controls_required", "No completed repository setup is available to this operator.", { statusCode: 404 });
+      const inspection = await preparationService.prepare({ callerId, operatorId, input: {
+        operation: "configure-verification", owner_repo: owner, with_ci: false,
+        custody_request_id: original.request.preparation_input.custody_request_id,
+        evidence_profile: null, application_markers: [], decision_ref: "delivery:read-manual-checks",
+      } });
+      const controls = inspection.existing_owner_controls;
+      if (controls?.owner_repo !== owner || inspection.plan !== null ||
+          canonicalDigest(original.binding.provider_repository) !== canonicalDigest(inspection.owner_authority.provider_repository) ||
+          canonicalDigest(controls.evidence_profile) !== controls.evidence_profile_digest ||
+          inspection.read_authorization?.credential_revoked !== true) {
+        throw fail("setup_source_changed", "The repository connection or plan changed. Read it again.");
+      }
+      return { schema_version: 1, owner_repo: owner, profile_digest: controls.evidence_profile_digest,
+        manual_checks: controls.evidence_profile.application_verification?.manual_checks ?? [] };
+    },
     async ownerReadiness({ callerId, operatorId, ownerRepo, providerRepository }) {
       identity(callerId, operatorId);
       if (typeof sourceReader?.inspect !== "function") throw fail("owner_readiness_unavailable", "Actual provider source-readiness inspection is not commissioned.", { statusCode: 503 });

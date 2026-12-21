@@ -95,7 +95,14 @@ function harness(t, { existingControls = false, configureVerification = false } 
   } };
   const preparationService = {
     async sourceAuthority() { return structuredClone(authority); },
-    async prepare() { calls.preparation++; if (!eligible) throw new Error("Native proposed authority is no longer eligible"); return structuredClone(preparation); },
+    async prepare({input}) {
+      if (input.operation === "configure-verification" && input.evidence_profile === null) {
+        assert.equal(input.custody_request_id, preparationInput.custody_request_id);
+        if (!eligible) throw new Error("No longer eligible");
+        return {plan:null,owner_authority:authority,read_authorization:{credential_revoked:true},existing_owner_controls:{
+          owner_repo:owner,evidence_profile:preparationInput.evidence_profile,evidence_profile_digest:canonicalDigest(preparationInput.evidence_profile)}};
+      }
+      calls.preparation++; if (!eligible) throw new Error("Native proposed authority is no longer eligible"); return structuredClone(preparation); },
     async verify() { calls.verify++; if (!eligible) throw new Error("Native proposed authority is no longer eligible"); return structuredClone(authority); },
   };
   const platformOperations = {
@@ -290,6 +297,15 @@ test("active verification retains one Inventory-bound request through source app
   for (const action of ["publish", "review", "merge", "close"]) await h.service[action]({ ...args, input: h.deliver(action) });
   const complete = h.reopen().read(args);
   assert.equal(complete.state, "succeeded"); assert.equal(complete.app_acceptance, false);
+  const lookup = {callerId,operatorId,input:{owner_repo:owner}};
+  const checks = await h.reopen().manualChecks(lookup);
+  assert.deepEqual(checks.manual_checks, [{id:"add-item",action:"Add an item",expected_result:"The item appears"}]);
+  assert.deepEqual(Object.keys(checks).sort(),["manual_checks","owner_repo","profile_digest","schema_version"]);
+  await assert.rejects(h.service.manualChecks({...lookup,operatorId:"someone-else"}),/operator/);
+  await assert.rejects(h.service.manualChecks({...lookup,input:{owner_repo:"another"}}),/completed repository setup/);
+  await assert.rejects(h.service.manualChecks({...lookup,input:{owner_repo:owner,manual_checks:[]}}),/fields/);
+  h.loseAuthority();
+  await assert.rejects(h.service.manualChecks(lookup),/eligible/);
   assert.equal(h.calls.apply, 1); assert.equal(h.calls.cleanup, 1); assert.equal(h.calls.stop, 1);
 });
 

@@ -63,7 +63,12 @@ export function createRepositoryOwnerBootstrapPreparation({ callerOperatorBindin
     async prepare({ callerId, operatorId, input }) {
       identity(callerId, operatorId);
       const operation = input?.operation ?? "bootstrap";
-      const inputFields = Object.hasOwn(input ?? {}, "operation") ? [...fields, "operation"] : fields;
+      const changingPlan = operation === "configure-verification" && input.evidence_profile !== null;
+      const inputFields = [...fields, ...(Object.hasOwn(input ?? {}, "operation") ? ["operation"] : []),
+        ...(changingPlan ? ["expected_profile_digest"] : [])];
+      if (changingPlan && !/^sha256:[a-f0-9]{64}$/.test(input.expected_profile_digest ?? "")) {
+        throw new HttpError(409, "repository_owner_bootstrap_plan_stale", "Read the saved verification plan before editing it.");
+      }
       if (!["bootstrap", "configure-verification"].includes(operation) || !input || Array.isArray(input) || Object.keys(input).length !== inputFields.length || inputFields.some(field => !Object.hasOwn(input, field)) ||
           Buffer.byteLength(JSON.stringify(input)) > 65_536 || !/^[a-z0-9][a-z0-9._-]*$/.test(input.owner_repo ?? "") ||
           typeof input.custody_request_id !== "string" || !input.custody_request_id.trim() || input.custody_request_id.length > 256 ||
@@ -83,6 +88,10 @@ export function createRepositoryOwnerBootstrapPreparation({ callerOperatorBindin
       }
       const existing = inspectExistingSourceOwnerControls({ ownerRepo: input.owner_repo, fetchedBase: source.fetched_base, observedFiles: source.observed_files });
       if (operation === "configure-verification" && (!existing || existing.source_change_required || input.with_ci !== false)) fail("Active verification requires existing reviewed owner controls and cannot request CI changes.");
+      // Compare the plan as opened, before building a new review against today's main.
+      if (changingPlan && existing?.evidence_profile_digest !== input.expected_profile_digest) {
+        throw new HttpError(409, "repository_owner_bootstrap_plan_stale", "The saved verification plan changed while you were editing.");
+      }
       const selectedProfile = input.evidence_profile ?? existing?.evidence_profile ?? sourceControlEvidenceProfile(input.owner_repo);
       if (operation === "bootstrap" && existing && canonicalDigest(existing.evidence_profile) !== canonicalDigest(selectedProfile)) {
         fail("Existing owner controls are retained; select their actual validation profile rather than replacing it during bootstrap.");

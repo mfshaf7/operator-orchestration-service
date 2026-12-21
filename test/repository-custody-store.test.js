@@ -245,3 +245,33 @@ test("provider history pages advance in event order across ties and store restar
     assert.throws(() => store.list({...selection,view:"register",cursor:first.next_cursor}),{code:"repository_custody_page_invalid"});
   } finally {rmSync(root,{recursive:true,force:true});}
 });
+
+test("a projected register entry is reused only with unchanged bytes and the same reader", (t) => {
+  const root=mkdtempSync(path.join(tmpdir(),"oos-verified-rows-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const store=createRepositoryCustodyStore({root});
+  const request=custodyRequest();
+  const success={request,status:"succeeded",retryable:false,receipt:{completed_at:"2026-11-05T00:00:00Z"}};
+  store.put(success);
+  let checks=0;
+  const project=value=>{checks++;return {name:value.request.target.name};};
+  const list=fn=>store.list({view:"register"},fn).records[0];
+  const first=list(project);
+  first.name="caller change";
+  assert.equal(list(project).name,request.target.name);
+  assert.equal(checks,1);
+  assert.deepEqual(list(),success);
+  const file=path.join(root,"records",readdirSync(path.join(root,"records"))[0]);
+  writeFileSync(file,JSON.stringify(success));
+  assert.equal(list(project).name,request.target.name);
+  assert.equal(checks,2);
+  assert.deepEqual(list(()=>({other:true})),{other:true});
+  const oversized=()=>{checks++;return {name:"x".repeat(2000)};};
+  for(let read=0;read<2;read++)assert.equal(list(oversized).name.length,2000);
+  assert.equal(checks,4);
+  rmSync(file);
+  assert.equal(list(project),undefined);
+  store.put(success);
+  assert.equal(list(project).name,request.target.name);
+  assert.equal(checks,5);
+});

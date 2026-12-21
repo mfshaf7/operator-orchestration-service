@@ -35,9 +35,10 @@ Those remain explicit downstream workflows.
 ## API
 
 - `POST /v1/repository-custody/requests`
+- `GET /v1/repository-custody/requests`
 - `GET /v1/repository-custody/requests/{request_id}`
 
-Both operations require an authenticated caller with a caller-specific OOS
+All three operations require an authenticated caller with a caller-specific OOS
 credential. Shared-secret fallback cannot invoke this boundary.
 
 ## Workflow
@@ -103,3 +104,17 @@ readable and resumable after process interruption.
 ### Repository history order
 
 A requests read scoped to one provider repository without a proposal filter returns events oldest first by receipt completion time, falling back to request time. The receipt digest or request ID breaks ties, followed by the storage key. The cursor binds this order and the selection to the directory revision. A stale cursor requires starting again at the first page. Register and proposal reads retain their existing ordering.
+
+### Register row selection
+
+The Console may select `view=register-rows` on the authenticated requests
+list. It uses the same successful repository selection, ordering and cursor as
+`register` and accepts no Proposal or provider history filters. Each page has
+at most 25 entries. The source reference binds the selected view, limit and
+cursor. A response identifies the view and carries only the verified setup
+facts defined in `RepositoryRegisterRowV1` in the [API contract](../api/openapi.json).
+
+The service checks the workflow schema, nested artifact digests, decision,
+provider readback, completion and receipt bindings. Original requests remain
+available for full inspection and decisions. No registration, current GitHub
+state or permission may be inferred from these historical facts.

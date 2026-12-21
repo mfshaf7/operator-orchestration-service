@@ -124,6 +124,7 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
     const present = new Set(names.map(name => name.slice(0, -5)));
     for (const key of catalog.keys()) {
       if (!present.has(key)) {
+        verifiedRows.delete(catalog.get(key).requestId);
         catalog.delete(key);
         changed = true;
       }
@@ -132,6 +133,7 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
       const key = name.slice(0, -5);
       const version = fileVersion(path.join(records, name));
       if (catalog.get(key)?.version === version) continue;
+      if (catalog.has(key)) verifiedRows.delete(catalog.get(key).requestId);
       let value;
       try { value = JSON.parse(readFileSync(path.join(records, name), "utf8")); }
       catch { throw new RepositoryCustodyStoreError("repository_custody_state_corrupt", "Repository custody index could not read a canonical request."); }
@@ -159,21 +161,42 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
     return path.join(records, `${storageKey(requestId)}.json`);
   }
 
-  function read(requestId) {
+  // Only retain the small, validated register rows for this store. Check the
+  // original bytes on each read, including after a restart or external edit.
+  const verifiedRows = new Map();
+  const maxRows = 10_000;
+  // Bound resident text as well as entry count, including long historical IDs.
+  // Oversized entries still work and are verified again on the next read.
+  const maxRowBytes = 1536;
+  function read(requestId, project) {
     const target = recordPath(requestId);
     if (!existsSync(target)) return null;
+    let record, digest;
     try {
-      const record = JSON.parse(readFileSync(target, "utf8"));
+      const content = readFileSync(target);
+      if (project) {
+        digest = storageKey(content);
+        const prior = verifiedRows.get(requestId);
+        if (prior?.digest === digest && prior.project === project) return { ...prior.row };
+      }
+      record = JSON.parse(content.toString("utf8"));
       if (record?.request?.request_id !== requestId) {
         throw new Error("request identity mismatch");
       }
-      return record;
     } catch (error) {
       throw new RepositoryCustodyStoreError(
         "repository_custody_state_corrupt",
         `Repository custody state could not be read: ${error.message}`,
       );
     }
+    if (!project) return record;
+    const row = project(record);
+    if (Buffer.byteLength(JSON.stringify(row)) > maxRowBytes) return row;
+    if (verifiedRows.size >= maxRows && !verifiedRows.has(requestId)) {
+      verifiedRows.delete(verifiedRows.keys().next().value);
+    }
+    verifiedRows.set(requestId, {digest, project, row});
+    return { ...row };
   }
 
   function persist(record, { replaceMutable = false, replaceRetryable = false } = {}) {
@@ -288,9 +311,9 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
   }
 
   return {
-    get: read,
+    get: requestId => read(requestId),
     getAttachmentNote: readAttachmentNote,
-    list({ cursor = null, limit = 25, view = "requests", providerRepositoryId = null, proposalId = null } = {}) {
+    list({ cursor = null, limit = 25, view = "requests", providerRepositoryId = null, proposalId = null } = {}, project) {
       if (
         (cursor !== null && !/^[a-f0-9]{64}$/.test(cursor)) ||
         !Number.isInteger(limit) || limit < 1 || limit > 25 ||
@@ -340,7 +363,7 @@ export function createRepositoryCustodyStore({ root = repositoryCustodyStateRoot
         }
         const page = window.entries.slice(start, start + limit);
         const rows = page.map(item => {
-          const row = read(item.requestId);
+          const row = read(item.requestId, project);
           if (!row || fileVersion(recordPath(item.requestId)) !== item.version) {
             window = undefined;
             throw new RepositoryCustodyStoreError("repository_custody_state_corrupt", "Repository record changed during the read.");

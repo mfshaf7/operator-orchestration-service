@@ -42,6 +42,7 @@ test("repository lifecycle API preserves command, request, and repository identi
     ideaService: {},
     openProjectClient: {},
     repositoryLifecycleService: {
+      async review(id,action) { calls.push({id,action}); return {repository_id:id,action}; },
       async execute(value) { calls.push({ operation: "execute", ...value }); return { status: "succeeded" }; },
       async project(requestId) { calls.push({ operation: "project", requestId }); return { request_id: requestId }; },
       async projectRepository(identity) { calls.push({ operation: "audit", identity }); return { repository_identity: identity }; },
@@ -50,6 +51,10 @@ test("repository lifecycle API preserves command, request, and repository identi
   assert.equal((await call(app, { body: request, method: "POST", url: "/v1/repository-lifecycle/requests" })).statusCode, 200);
   assert.equal((await call(app, { url: `/v1/repository-lifecycle/requests/${encodeURIComponent(request.request_id)}` })).statusCode, 200);
   assert.equal((await call(app, { url: "/v1/repository-lifecycle/repositories/github/123456789" })).statusCode, 200);
+  assert.equal((await call(app, { url: "/v1/repository-lifecycle/reviews/github/123456789/archive-provider" })).statusCode, 200);
+  assert.deepEqual(calls[3], {id:"123456789",action:"archive-provider"});
+  assert.equal((await call(app, {body:lifecycleRequest("retire-workspace-record"), method:"POST", url:"/v1/repository-lifecycle/requests"})).statusCode,400);
+  assert.equal(calls.length,4);
   assert.equal(calls[0].callerId, "governance-operations-console");
   assert.equal(calls[1].requestId, request.request_id);
   assert.deepEqual(calls[2].identity, { provider: "github", provider_repository_id: "123456789" });

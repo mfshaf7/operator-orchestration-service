@@ -4755,6 +4755,14 @@ async function handleRepositoryCustodyList({ config, repositoryCustodyService, r
   if ([...url.searchParams.keys()].some((key) => !selectors.includes(key) || url.searchParams.getAll(key).length !== 1)) {
     throw new HttpError(400, "repository_custody_page_invalid", "Unsupported repository custody page filter.");
   }
+  if (url.searchParams.get("view") === "register-rows") {
+    if (caller.id !== "governance-operations-console") {
+      throw new HttpError(403, "repository_register_forbidden", "Use the Console to read this register.");
+    }
+    if (url.searchParams.has("provider_repository_id") || url.searchParams.has("proposal_id")) {
+      throw new HttpError(400, "repository_custody_page_invalid", "Select request history separately.");
+    }
+  }
   const result = await repositoryCustodyService.list({
     callerId: caller.id,
     cursor: url.searchParams.get("cursor"),
@@ -4771,7 +4779,7 @@ async function handleRepositoryCustodyList({ config, repositoryCustodyService, r
     sourceRevision: sourceRevisionDigest(result),
     sourceTimestamp: result.records.reduce(
       (latest, record) => {
-        const timestamp = record.receipt?.completed_at ?? record.request.requested_at;
+        const timestamp = result.view === "register-rows" ? record.completed_at : record.receipt?.completed_at ?? record.request.requested_at;
         return timestamp > latest ? timestamp : latest;
       }, "",
     ) || new Date().toISOString(),
@@ -4786,13 +4794,12 @@ async function handleRepositoryLifecycleCommand({
 }) {
   const caller = authenticateCaller(request, config);
   assertCallerIdentityBound(caller, "Repository lifecycle commands");
-  const result = await repositoryLifecycleService.execute({
-    callerId: caller.id,
-    input: await readJsonBody(request, {
-      canonical: true,
-      maxBytes: MAX_REPOSITORY_LIFECYCLE_REQUEST_BODY_BYTES,
-    }),
-  });
+  if (caller.id !== "governance-operations-console") throw new HttpError(403, "repository_lifecycle_caller_denied", "Use the Console to review changes.");
+  const input = await readJsonBody(request, {canonical: true, maxBytes: MAX_REPOSITORY_LIFECYCLE_REQUEST_BODY_BYTES});
+  if (!["archive-provider", "unarchive-provider"].includes(input?.action)) {
+    throw new HttpError(400, "repository_lifecycle_target_invalid", "Manage workspace registration in Workspace Registry.");
+  }
+  const result = await repositoryLifecycleService.execute({callerId: caller.id, input});
   sendJson(response, 200, result);
 }
 
@@ -4805,6 +4812,7 @@ async function handleRepositoryLifecycleProjection({
 }) {
   const caller = authenticateCaller(request, config);
   assertCallerIdentityBound(caller, "Repository lifecycle reads");
+  if (caller.id !== "governance-operations-console") throw new HttpError(403, "repository_lifecycle_caller_denied", "Use the Console to review history.");
   const result = await repositoryLifecycleService.project(requestId);
   sendSourceProjection(response, request, result, () => ({
     recordRef: `oos://repository-lifecycle/requests/${requestId}`,
@@ -4825,6 +4833,7 @@ async function handleRepositoryLifecycleAudit({
 }) {
   const caller = authenticateCaller(request, config);
   assertCallerIdentityBound(caller, "Repository lifecycle audit reads");
+  if (caller.id !== "governance-operations-console") throw new HttpError(403, "repository_lifecycle_caller_denied", "Use the Console to review history.");
   sendJson(response, 200, await repositoryLifecycleService.projectRepository({
     provider,
     provider_repository_id: providerRepositoryId,
@@ -6818,6 +6827,9 @@ export function createApp({
       if (request.method === "POST" && url.pathname === "/v1/repository-owner-bootstrap/preparations") {
         await handleRepositoryOwnerBootstrap({ action: "prepare", config, repositoryOwnerBootstrapService, request, response, url }); return;
       }
+      if (request.method === "POST" && url.pathname === "/v1/repository-owner-bootstrap/manual-checks") {
+        await handleRepositoryOwnerBootstrap({ action: "manualChecks", config, repositoryOwnerBootstrapService, request, response, url }); return;
+      }
       if (request.method === "POST" && url.pathname === "/v1/repository-owner-bootstrap/controls-readiness") {
         await handleRepositoryOwnerBootstrap({ action: "checkControls", config, repositoryOwnerBootstrapService, request, response, url }); return;
       }
@@ -7232,10 +7244,22 @@ export function createApp({
       }
 
       if (
+        request.method === "GET" &&
+        /^\/v1\/repository-lifecycle\/reviews\/github\/[1-9][0-9]{0,31}\/(archive-provider|unarchive-provider)$/.test(url.pathname)
+      ) {
+        const [repositoryId, action] = url.pathname.split("/").slice(-2);
+        const caller = authenticateCaller(request, config);
+        assertCallerIdentityBound(caller, "Repository lifecycle review");
+        if (caller.id !== "governance-operations-console") throw new HttpError(403, "repository_lifecycle_caller_denied", "Use the Console to review changes.");
+        if (!repositoryLifecycleService?.review) throw new HttpError(503, "repository_lifecycle_runtime_not_configured", "GitHub archive actions are not enabled.");
+        sendJson(response, 200, await repositoryLifecycleService.review(repositoryId, action));
+        return;
+      }
+      if (
         request.method === "POST" &&
         url.pathname === "/v1/repository-lifecycle/requests"
       ) {
-        if (!repositoryLifecycleService) {
+        if (!repositoryLifecycleService?.execute) {
           throw new HttpError(
             503,
             "repository_lifecycle_runtime_not_configured",

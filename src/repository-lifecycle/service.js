@@ -1,3 +1,4 @@
+import { githubReadFailure } from "../github-read.js";
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
 import { HttpError } from "../errors.js";
 import {
@@ -258,8 +259,9 @@ function validateStored(record) {
     (result.receipt_ref?.uri ?? null) !== (result.receipt ? receiptRef(result.receipt).uri : null) ||
     result.provider_readback_ref?.digest !== result.provider_readback?.integrity.content_digest ||
     (result.provider_readback_ref?.uri ?? null) !== (result.provider_readback ? providerRef(result.provider_readback).uri : null) ||
-    result.receipt?.decision_ref.digest !== result.decision_ref.digest ||
-    result.receipt?.request_ref.digest !== result.request.request_digest
+    (!result.receipt && result.status !== "applying") ||
+    (result.receipt && (result.receipt.decision_ref.digest !== result.decision_ref.digest ||
+      result.receipt.request_ref.digest !== result.request.request_digest))
   ) {
     throw new HttpError(503, "repository_lifecycle_state_invalid", "Stored lifecycle state failed integrity validation.");
   }
@@ -277,6 +279,9 @@ export function createRepositoryLifecycleService({
     try {
       const record = store.getRequest(requestId);
       if (!record) throw new HttpError(404, "repository_lifecycle_request_not_found", "Repository lifecycle request was not found.");
+      if (record.request?.request_id !== requestId) {
+        throw new HttpError(503, "repository_lifecycle_state_invalid", "Stored history belongs to another request.");
+      }
       return { ...validateStored(record), replayed: true };
     } catch (error) { storeFailure(error); }
   }
@@ -287,24 +292,63 @@ export function createRepositoryLifecycleService({
       if (!aggregate?.audit) {
         throw new HttpError(404, "repository_lifecycle_repository_not_found", "Repository lifecycle projection was not found.");
       }
-      return assertRepositoryLifecycleAudit(aggregate.audit);
+      const verified = assertRepositoryLifecycleAudit(aggregate.audit);
+      if (!same(verified.repository_identity, identity)) {
+        throw new HttpError(503, "repository_lifecycle_state_invalid", "Stored history belongs to another repository.");
+      }
+      return verified;
     } catch (error) { storeFailure(error); }
+  }
+
+  async function review(repositoryId, action) {
+    if (!/^[1-9][0-9]{0,31}$/.test(repositoryId) || !PROVIDER_ACTIONS.has(action)) {
+      throw new HttpError(400, "repository_lifecycle_target_invalid", "Select one GitHub repository and action.");
+    }
+    const {observed, binding} = await providerClient.review(repositoryId, action);
+    const report = await readinessClient.impact(repositoryId, action);
+    const fullName = observed.coordinates.owner + "/" + observed.coordinates.name;
+    if (report.full_name?.toLowerCase() !== fullName.toLowerCase()) {
+      throw new HttpError(409, "repository_lifecycle_state_stale", "The registered repository and GitHub no longer match.");
+    }
+    return {...report, provider_version: observed.provider_version, binding_digest: binding.digest};
   }
 
   async function execute({ callerId, input }) {
     const request = assertRepositoryLifecycleRequest(input);
     assertAuthority(request);
     try {
-      return await store.transact(request, async ({ aggregate, currentRequest, putAggregate, putRequest }) => {
+      return await store.transact(request, async ({ aggregate, currentRequest, putTerminal, putRequest }) => {
+        if (aggregate) {
+          const verified = assertRepositoryLifecycleAudit(aggregate.audit);
+          if (!same(verified.repository_identity, request.repository_identity) ||
+              !same(verified.current_state, aggregate.current_state) ||
+              !same(verified.history, aggregate.history) ||
+              !same(verified.latest_terminal_receipt_ref, aggregate.latest_terminal_receipt_ref)) {
+            throw new HttpError(503, "repository_lifecycle_state_invalid", "Repository history failed verification.");
+          }
+        }
         const existing = currentRequest ? validateStored(currentRequest) : null;
+        if (existing && existing.request.request_digest !== request.request_digest) {
+          throw new HttpError(409, "repository_lifecycle_idempotency_conflict", "The original request has changed.");
+        }
         if (existing && existing.status !== "applying" && existing.retryable !== true) {
           return { ...existing, replayed: true };
+        }
+        if (existing?.retryable && (!aggregate ||
+            !same(aggregate.latest_terminal_receipt_ref, existing.receipt_ref))) {
+          throw new HttpError(409, "repository_lifecycle_retry_superseded",
+            "A later action was recorded. Review the current repository before proceeding.");
         }
         const readiness = await readinessClient.evaluate(request);
         const decision = assertRepositoryLifecycleDecision(readiness.decision);
         const decisionRef = readiness.decisionRef;
         const operation = operationFor(request, existing);
-        const baseline = aggregate?.current_state ?? decision.current_state;
+        const persisted = aggregate?.current_state;
+        // GitHub's version can advance independently of custody between operations.
+        // The reviewed version must still match both fresh GitHub reads before PATCH.
+        const baseline = persisted && PROVIDER_ACTIONS.has(request.action)
+          ? {...persisted, provider_version: request.current_state.provider_version}
+          : persisted ?? decision.current_state;
 
         if (decision.outcome !== "allowed") {
           if (!same(decision.current_state, request.current_state)) {
@@ -338,12 +382,17 @@ export function createRepositoryLifecycleService({
             state: baseline,
             status: "denied",
           });
-          putAggregate({ ...terminal.nextAggregate, audit: terminal.audit });
-          putRequest(result);
+          putTerminal({ ...terminal.nextAggregate, audit: terminal.audit }, result);
           return result;
         }
 
         assertAllowedDecision(decision, request);
+        if (request.action === "unarchive-provider") {
+          const previous = aggregate?.history?.findLast(item => item.outcome === "succeeded" && PROVIDER_ACTIONS.has(item.action));
+          if (previous?.action !== "archive-provider" || !same(previous.receipt_ref, request.reversal_of_receipt_ref)) {
+            throw new HttpError(409, "repository_lifecycle_reversal_receipt_missing", "The most recent successful archive is required.");
+          }
+        }
         if (!same(baseline, decision.current_state)) {
           throw new HttpError(409, "repository_lifecycle_state_stale", "Persisted lifecycle state no longer matches the approved request.");
         }
@@ -428,8 +477,7 @@ export function createRepositoryLifecycleService({
             state: baseline,
             status: "failed",
           });
-          putAggregate({ ...terminal.nextAggregate, audit: terminal.audit });
-          putRequest(result);
+          putTerminal({ ...terminal.nextAggregate, audit: terminal.audit }, result);
           return result;
         }
 
@@ -461,8 +509,7 @@ export function createRepositoryLifecycleService({
           state: stateAfter,
           status: "succeeded",
         });
-        putAggregate({ ...terminal.nextAggregate, audit: terminal.audit });
-        putRequest(result);
+        putTerminal({ ...terminal.nextAggregate, audit: terminal.audit }, result);
         audit?.emit({
           actor: callerId,
           correlation_id: request.correlation.correlation_id,
@@ -477,6 +524,5 @@ export function createRepositoryLifecycleService({
     } catch (error) { storeFailure(error); }
   }
 
-  return { execute, project, projectRepository };
+  return { execute, project, projectRepository, review };
 }
-import { githubReadFailure } from "../github-read.js";

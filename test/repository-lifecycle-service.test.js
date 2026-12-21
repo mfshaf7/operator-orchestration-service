@@ -75,7 +75,6 @@ function harness(action, { decision, provider } = {}) {
 for (const action of [
   "transfer-workspace-custody",
   "archive-provider",
-  "unarchive-provider",
   "retire-workspace-record",
   "restore-workspace-record",
 ]) {
@@ -161,6 +160,23 @@ test("repository lifecycle recovers provider acknowledgement without repeating m
     assert.equal(recovered.operation.completion_path, "recovered");
     assert.equal(target.calls.filter(({ operation }) => operation === "provider-mutate").length, 1);
     assert.equal(recovered.audit.history.length, 2);
+    assert.equal(readdirSync(path.join(target.root, "receipts")).length, 2);
+  } finally { target.cleanup(); }
+});
+
+test("a valid record cannot be displayed under another request or repository", async () => {
+  const target = harness("archive-provider");
+  try {
+    const input = target.request;
+    await target.service.execute({callerId:"console", input});
+    const store = createRepositoryLifecycleStore({root:target.root});
+    const reader = createRepositoryLifecycleService({store:{
+      getRequest: () => store.getRequest(input.request_id),
+      getRepository: () => store.getRepository(input.repository_identity),
+    }});
+    const invalid = {code:"repository_lifecycle_state_invalid"};
+    await assert.rejects(reader.project("another-request"), invalid);
+    await assert.rejects(reader.projectRepository({...input.repository_identity, provider_repository_id:"987"}), invalid);
   } finally { target.cleanup(); }
 });
 
@@ -177,5 +193,78 @@ test("repository lifecycle rejects tampered persisted evidence", async () => {
       target.service.project(target.request.request_id),
       (error) => error.code === "repository_lifecycle_state_invalid",
     );
+  } finally { target.cleanup(); }
+});
+
+test("unarchive needs the latest archive receipt and rejects a borrowed receipt", async () => {
+  const target = harness("archive-provider");
+  try {
+    const run = input => target.service.execute({callerId:"governance-operations-console", input});
+    const archive = await run(target.request);
+    const restore = overrides => lifecycleRequest("unarchive-provider", {
+      current_state:archive.current_state, reversal_of_receipt_ref:archive.receipt_ref, ...overrides,
+    });
+    await assert.rejects(run(restore({reversal_of_receipt_ref:{...archive.receipt_ref,digest:"sha256:"+"7".repeat(64)}})),
+      {code:"repository_lifecycle_reversal_receipt_missing"});
+    const restored = await run(restore());
+    assert.equal(restored.status,"succeeded");
+    assert.equal(restored.current_state.provider_lifecycle_state,"active");
+    assert.deepEqual(restored.receipt.reversal_of_receipt_ref,archive.receipt_ref);
+    assert.equal((await run(restore())).replayed,true);
+    assert.equal(restored.audit.history.length,2);
+    assert.deepEqual(target.calls.filter(c => c.operation === "provider-mutate").map(c => c.archived),[true,false]);
+  } finally {target.cleanup();}
+});
+
+test("an interrupted applying record can be read without a fabricated terminal receipt",async()=>{
+  const target = harness("archive-provider");
+  try {
+    const run = await target.service.execute({callerId:"governance-operations-console",input:target.request});
+    const folder=path.join(target.root,"requests");
+    const file=path.join(folder,readdirSync(folder)[0]);
+    const checkpoint={...run, current_state:target.request.current_state,status:"applying",
+      operation:{...run.operation,state:"command-issued",completion_path:null},receipt:null,receipt_ref:null,
+      audit:null,provider_readback:null,provider_readback_ref:null,next_action:"await-provider"};
+    writeFileSync(file,JSON.stringify(checkpoint));
+    assert.equal((await target.service.project(target.request.request_id)).status,"applying");
+    checkpoint.status="succeeded";
+    writeFileSync(file,JSON.stringify(checkpoint));
+    await assert.rejects(target.service.project(target.request.request_id));
+  }finally{target.cleanup();}
+});
+
+test("a newer action prevents recovery from claiming a later GitHub change", async () => {
+  const target = harness("archive-provider", {
+    provider: new HttpError(503, "repository_provider_unavailable", "Readback unavailable."),
+  });
+  try {
+    const run = input => target.service.execute({ callerId: "console", input });
+    assert.equal((await run(target.request)).retryable, true);
+    const second = lifecycleRequest("archive-provider", {
+      request_id: "repository-lifecycle-request:archive-provider-002",
+      idempotency_key: "idempotency-archive-provider-002",
+    });
+    assert.equal((await run(second)).retryable, true);
+    target.setProviderState("archived");
+    const count = target.calls.length;
+    await assert.rejects(run(target.request), error => error.code === "repository_lifecycle_retry_superseded");
+    assert.equal(target.calls.length, count);
+    assert.equal((await run(second)).operation.completion_path, "recovered");
+  } finally { target.cleanup(); }
+});
+
+test("a crash between recording history and updating the request cannot repeat an archive", async () => {
+  const target = harness("archive-provider");
+  try {
+    const input = target.request;
+    const first = await target.service.execute({callerId:"console", input});
+    const folder = path.join(target.root, "requests");
+    rmSync(path.join(folder, readdirSync(folder)[0]));
+    const restarted = createRepositoryLifecycleService({store:createRepositoryLifecycleStore({root:target.root})});
+    const replay = await restarted.execute({callerId:"console",input});
+    assert.equal(replay.replayed,true);
+    assert.deepEqual(replay.receipt_ref,first.receipt_ref);
+    assert.equal(replay.audit.history.length,1);
+    assert.equal((await restarted.project(input.request_id)).status,"succeeded");
   } finally { target.cleanup(); }
 });
