@@ -94,7 +94,9 @@ const components = {
     tasks: map(object({ source_task: nullable(string), parent_task: nullable(string) })) }),
   Registry: object({ routing: ref("RoutingProjection"), capabilities: array(ref("Capability"),{maxItems:128}), schema_version: { const: 1 }, tasks: array(string), backends: array(ref("Backend")), configuration: ref("Configuration"), health: ref("ProviderHealth") }, ["schema_version", "tasks", "backends", "configuration"]),
   Catalogue: object({ backend_id: string, models: array(object({ model: string, supported_efforts: nullable(array(effort, { minItems: 1 })), model_digest: nullable(string), runtime_version: nullable({ ...string, maxLength: 2048 }) })) }),
-  List: object({ requests: array(ref("Projection"), { maxItems: 100 }), next_cursor: nullable(id) }),
+  Summary: object({ request_id: id, action: { enum: Object.keys(actionInputs) }, state: { enum: operationStates },
+    target: string, updated_at: { type: "string", format: "date-time" } }),
+  List: object({ requests: { anyOf: ["Projection", "Summary"].map(name => array(ref(name), { maxItems: 100 })) }, next_cursor: nullable(id) }),
 };
 const maturity = { experimental: { const: true }, qualification: { const: "real-account-verification-pending" } };
 const connectionId = { type: "string", pattern: "^api-[a-f0-9]{32}$" };
@@ -145,8 +147,9 @@ const routes = {
   "/v1/model-operations/requests": {
     get: operation("listModelOperations", "List caller-owned model operations", "List", { requests: [queued], next_cursor: null }, {
       parameters: [query("limit", { type: "integer", minimum: 1, maximum: 100 }), query("cursor", id),
-        { ...query("q", { type: "string", maxLength: 160 }), description: "Case-insensitive search by model, connection identifier or operation reference." },
-        query("state", { type: "string", enum: operationStates })],
+        { ...query("q", { type: "string", maxLength: 160 }), description: "Case-insensitive search by model, connection identifier or operation reference. Summary also searches displayed action names." },
+        query("state", { type: "string", enum: operationStates }),
+        { ...query("view", { type: "string", enum: ["full", "summary"] }), description: "Summary orders by latest update. Use its opaque cursor with the same filters. Full keeps request identifier order." }],
     }),
     post: operation("createModelOperation", "Submit or replay immutable model-management intent", "Projection", queued, { body: { name: "Request", example: input }, status: 202 }),
   },

@@ -53,7 +53,7 @@
     "receipt.schema.json": "640e340c12cf5ccf6f6075ec9bd44194a3836212022550d5b0261c50c800542b",
     "projection.schema.json": "63593dfd774a496b44a3141da6abc9015ccef0fb403ac2a1ef8682582a61429a",
     "options.schema.json": "a7b39ed4869a85b3923c2c2ebacefa34a3fa4dd0a384b3d84faa5ce6ac16c16c",
-    "prepared.schema.json": "db1ddaaf049863663a4d45793d8cc8f318efe991cbe9c54561d5216c844a487c",
+    "prepared.schema.json": "52386bb4a4c0f71e615428f11dc0850216dae0757cefdda6ee4f51531c3f43f4",
     "lifecycle.schema.json": "890eecdc7f6b971a176a6c043dda70e22193747f7f7be528b12c93c5631b86cc"
   },
   "non_authorities": [

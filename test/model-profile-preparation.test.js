@@ -51,3 +51,14 @@ test('rules retain native length and total limits before context effects',async(
 test('both native CGG safe projection decisions preserve the same admission boundary',async()=>{
  for(const projection of ['not_requested','denied']){const f=await fixture({projection});try{const result=await f.preparation.submit({...auth,input});assert.equal(result.review_state,'submitted');assert.equal(result.fulfillment_state,'not-started');assert.equal(f.calls.length,1);}finally{await f.close();}}
 });
+
+test('preparation checks the final purpose limit before requesting context', async () => {
+  const f = await fixture();
+  try {
+    const purpose = 'é'.repeat(1000);
+    await assert.rejects(f.preparation.submit({...auth,input:{...input,intended_purpose:purpose+'x'}}), /invalid|contract|length|schema|limit/i);
+    assert.equal(f.calls.length,0);
+    const saved = await f.preparation.submit({...auth,input:{...input,intended_purpose:purpose}});
+    assert.equal(saved.request.profile_intent.intended_purpose,purpose);
+  } finally { await f.close(); }
+});

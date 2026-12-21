@@ -4368,10 +4368,11 @@ async function handleModelOperations({ action, config, modelOperationsService, r
     else if (action === "catalogue") result = await modelOperationsService.catalogue({ ...options, backendId: url.searchParams.get("backend_id"), model: url.searchParams.get("model") });
     else if (action === "list") {
       const query = url.searchParams;
-      if ([...query.keys()].some(key => !["cursor", "limit", "q", "state"].includes(key) || query.getAll(key).length > 1)) {
+      if ([...query.keys()].some(key => !["cursor", "limit", "q", "state", "view"].includes(key) || query.getAll(key).length > 1)) {
         throw new HttpError(400, "model_operations_invalid_input", "The operation history query is invalid.");
       }
       result = await modelOperationsService.list({
+        view: query.get("view") ?? "full",
         ...options, cursor: query.get("cursor"),
         limit: query.has("limit") ? parsePositiveInteger(query.get("limit"), "limit", { max: 100 }) : 50,
         q: query.get("q") ?? "", state: query.get("state"),

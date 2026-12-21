@@ -33841,7 +33841,7 @@
               "type": "string",
               "maxLength": 160
             },
-            "description": "Case-insensitive search by model, connection identifier or operation reference."
+            "description": "Case-insensitive search by model, connection identifier or operation reference. Summary also searches displayed action names."
           },
           {
             "name": "state",
@@ -33861,6 +33861,19 @@
                 "rejected"
               ]
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "summary"
+              ]
+            },
+            "description": "Summary orders by latest update. Use its opaque cursor with the same filters. Full keeps request identifier order."
           }
         ],
         "responses": {
@@ -100750,11 +100763,22 @@
         ],
         "properties": {
           "requests": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ModelOperationsProjection"
-            },
-            "maxItems": 100
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ModelOperationsProjection"
+                },
+                "maxItems": 100
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ModelOperationsSummary"
+                },
+                "maxItems": 100
+              }
+            ]
           },
           "next_cursor": {
             "anyOf": [
@@ -106988,7 +107012,7 @@
           "intended_purpose": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 2000
+            "maxLength": 1000
           },
           "requested_environment": {
             "enum": [
@@ -111603,6 +111627,58 @@
           }
         },
         "additionalProperties": false
+      },
+      "ModelOperationsSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "action",
+          "state",
+          "target",
+          "updated_at"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,180}$"
+          },
+          "action": {
+            "enum": [
+              "backend.register",
+              "backend.remove",
+              "model.register",
+              "model.remove",
+              "profile.assign",
+              "routing.save",
+              "routing.rollback",
+              "account.login.start",
+              "account.login.cancel"
+            ]
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "awaiting-account",
+              "retryable",
+              "unknown",
+              "blocked",
+              "completed",
+              "cancelled",
+              "rejected"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   }

@@ -200,7 +200,7 @@ clear preparation error. This adds no model/provider requirement to core startup
 ## Bounded Console history reads
 
 The existing list accepts `view=summary` with the same caller scope, cursor and
-limit1–100. Default `view=full` preserves native compatibility. Summary records
+limit 1–100. Default `view=full` preserves native compatibility. Summary records
 contain only request identity, revision, display name, request time, review state,
 implementation state and next action. They omit context, decision evidence,
 receipts and event bodies and cannot authorize a mutation. The Console requests
@@ -208,9 +208,10 @@ receipts and event bodies and cannot authorize a mutation. The Console requests
 current source envelope before review. Sorting and cursor comparison use the
 same code-point order, including punctuation and mixed-case identifiers.
 
-The private integrity-checked JSON store still loads its state once for a page,
-but the summary path avoids cloning full event histories. No new index, cache,
-store, caller privilege or lifecycle action is introduced. Profile source reads
+The private JSON store checks the whole file when an ordered summary is
+built. The service reuses those summaries until the file revision changes.
+The summary path avoids cloning full event histories. Review and fulfillment
+still consult the current source and the original record. Profile source reads
 are independent of history and no longer poll all requests. Native/full clients
 retain the existing read/review/fulfillment evidence path.
 
