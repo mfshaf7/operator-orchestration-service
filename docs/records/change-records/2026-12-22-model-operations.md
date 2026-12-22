@@ -2,6 +2,11 @@
 security_evidence:
   review_areas: [identity, secrets, delivery, runtime]
   reviewed_artifacts:
+    - src/agent-console/clients.js
+    - src/agent-console/service.js
+    - src/advisor-work-instructions.js
+    - test/agent-console-clients.test.js
+    - test/agent-console-service.test.js
     - src/app.js
     - src/model-operations/service.js
     - src/model-profile-request/store.js
@@ -37,7 +42,15 @@ History included full records for a list and reread the journal for details.
 A small test journal hid the cost. Profile preparation also accepted a longer
 description than the final request could store.
 
+Ordinary questions also carried editor instructions. A routed failure used
+the same denial flag as an access refusal, hiding the actual outcome.
+
 ## Source Changes
+
+Keep full editing instructions for bound drafts and the workflow guide for
+questions. Classify a gateway failure only with matching task, selection,
+audit and outcome evidence. Preserve denial and unknown completion without
+automatic dispatch. Provider selection and admission remain unchanged.
 
 Read one verified journal revision, scope the list to the caller and
 operator, and copy the selected record. A changed revision invalidates

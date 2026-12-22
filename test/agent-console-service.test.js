@@ -361,6 +361,10 @@ test("budget-trimmed draft context stops before model dispatch while ordinary bo
       gatewayClient: { async invoke(request) { gatewayCalls += 1;
         assert.match(request.input.task_instruction, /Console workflow orientation:/);
         assert.match(request.input.task_instruction, /Work Design explains architecture/);
+        assert.match(request.input.task_instruction, /Do not authorize or execute workspace mutations/);
+        assert.match(request.input.task_instruction, /edits=\[\]/);
+        assert.doesNotMatch(request.input.task_instruction, /board_patch|tree_patch/);
+        assert.ok(Buffer.byteLength(request.input.task_instruction) < 4096);
         return gatewayFor(request); } },
     });
     await createSession(service);
