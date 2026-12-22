@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { canonicalDigest } from "../src/delivery-art/canonical-json.js";
 import {
+  createDeliveryArtSourceRealizationGatewayClient,
   createDeliveryArtSourceRealizationService,
 } from "../src/delivery-art/source-realization.js";
 
@@ -501,4 +502,18 @@ test('ordinary Delivery manual/import drafts have the same retained amendment/re
   await assert.rejects(f.service.files({...args,callerId:'other'}),{code:'delivery_art_source_realization_identity_mismatch'});
   await assert.rejects(f.service.saveDraft({...args,request:{...changed,command_id:'save:delivery:stale'}}),{code:'delivery_art_source_realization_revision_stale'});
   assert.equal((await f.service.read(args)).revision,amended.revision);
+});
+
+test("the source gateway explains missing assignments for both authoring and editor assistance", async () => {
+  for (const [profile_id, kind] of [["source-realization-v1", "source_realization"],
+    ["prototype-source-authoring-v1", "prototype_source_authoring"], ["source-realization-v1", "source_editor_assistance"],
+    ["prototype-source-authoring-v1", "source_editor_assistance"]]) {
+    const payload = { policy_decision: "deny", reasons: ["model-not-configured"], audit_ref: "local-ledger:" + "a".repeat(64),
+      effective_selection: { revision: 0, configuration_digest: "sha256:" + "b".repeat(64),
+        selection_ref: "ai-routing-selection:" + "c".repeat(64), task: profile_id + "/" + kind, attempts: [] } };
+    const client = createDeliveryArtSourceRealizationGatewayClient({ baseUrl: "http://model.test",
+      fetchImpl: async () => Response.json(payload, { status: 503 }) });
+    await assert.rejects(client.invoke({ profile_id, task: { kind }, selection_evidence_version: 1 }),
+      { code: "ai_model_not_configured", statusCode: 409, message: /Models & routing/ });
+  }
 });

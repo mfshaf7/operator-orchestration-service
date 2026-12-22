@@ -110987,6 +110987,9 @@
                 }
               }
             }
+          },
+          "unassigned_behavior": {
+            "const": "block"
           }
         }
       },

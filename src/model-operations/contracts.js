@@ -129,7 +129,12 @@ export function assertBackends(value) {
 }
 export function readRoutingProjection(value, tasks, configuration) {
   if (value === undefined) return undefined;
-  if (!object(value) || Object.keys(value).sort().join(",") !== "configuration_digest,configuration_revision,tasks" ||
+  const keys = ["configuration_digest", "configuration_revision", "tasks"];
+  if (object(value) && Object.hasOwn(value, "unassigned_behavior")) {
+    if (value.unassigned_behavior !== "block") invalidOwner();
+    keys.push("unassigned_behavior");
+  }
+  if (!object(value) || Object.keys(value).sort().join(",") !== keys.join(",") ||
       !integer(value.configuration_revision) || !SHA.test(value.configuration_digest) || !object(value.tasks)) invalidOwner();
   // A configuration edit between the two owner reads invalidates this projection.
   if (value.configuration_revision !== configuration.revision || value.configuration_digest !== configuration.digest) return undefined;

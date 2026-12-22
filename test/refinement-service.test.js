@@ -1,3 +1,4 @@
+import { RefinementUpstreamError } from "../src/refinement/http-client.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
@@ -719,4 +720,16 @@ test("Refinement uses the CGG Python wire digest for Unicode owner context and o
   assert.equal(invoked, true);
   assert.equal(result.suggestion.value, null);
   assert.equal(result.required_operator_action, "none");
+});
+
+test("unassigned workflow offers model setup without retrying a provider", async () => {
+  const runtime = service({ gatewayClient: { async invoke(input) {
+    throw new RefinementUpstreamError("upstream_rejected", "Gateway denied", { statusCode: 503, retryable: true,
+      payload: { policy_decision: "deny", reasons: ["model-not-configured"], audit_ref: "local-ledger:" + "a".repeat(64),
+        effective_selection: { revision: 0, configuration_digest: "sha256:" + "b".repeat(64),
+          selection_ref: "ai-routing-selection:" + "c".repeat(64), task: input.profile_id + "/" + input.task.kind, attempts: [] } } });
+  } } });
+  const request = assistRequest();
+  await assert.rejects(runtime.assist({ callerId: "governance-operations-console", packageId: packageRef, request }),
+    { code: "ai_invocation_denied", statusCode: 409, retryable: false, message: /Models & routing/ });
 });

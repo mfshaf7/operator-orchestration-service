@@ -59,12 +59,15 @@ export function createEditorAssistant({ enabled, binding, withLock, readArtifact
       if (request.files.some(file => current.scope && file.path !== current.scope.design_profile && !file.path.startsWith(`${current.scope.source_root}/`))) throw fail("assistant_scope_denied", "Only this source session's selected app/design files may enter context.", { statusCode: 403 });
       const existing = request.files.filter(file => file.expected_digest !== null), source = await capture(current, existing.map(file => file.path));
       if (source.session_id !== current.sessionId || source.head_commit !== current.base || source.clean !== true || !source.tree || !Array.isArray(source.files) || existing.some(file => !source.files.some(original => original.path === file.path && original.content_digest === file.expected_digest)) || request.files.some(file => file.expected_digest === null && (source.tree.truncated || source.tree.paths.includes(file.path)))) throw fail("assistant_baseline_changed", "The selected source baseline changed or a new path cannot be proven absent. Your buffers are retained.");
-      const retained = prior ?? { input_digest: digest, requested_at: new Date().toISOString(), request };
+      const retained = prior ?? { selection_evidence_version: 1, input_digest: digest, requested_at: new Date().toISOString(), request };
       await writeArtifact(current, key, retained); // Before model dispatch, for an explicit original retry.
       const context = await projectContext(current, request, source, retained.requested_at);
       const packet = context.binding ? { ...context.binding, content: context.content } : context;
       if (!packet.content || !packet.packet_ref || !packet.projection_receipt_ref || packet.mode && packet.mode !== "packet" || context.budget?.truncated !== false) throw fail("assistant_context_unavailable", "The selected context was not fully admitted. Select fewer files; no raw-context fallback is used.", { statusCode: 422 });
-      const result = await gatewayClient.invoke({ profile_id: current.profileId,
+      const result = await gatewayClient.invoke({
+        // Keep the original wire for pre-upgrade retries bound to its digest.
+        ...(retained.selection_evidence_version === 1 ? { selection_evidence_version: 1 } : {}),
+        profile_id: current.profileId,
         caller_identity: { caller_id: current.modelCaller, caller_repo: "operator-orchestration-service", caller_workflow: current.modelCaller.split("/")[1], decision_or_correlation_id: request.request_id, requested_profile_id: current.profileId },
         operator_identity: { operator_id: current.operatorId }, task: { kind: "source_editor_assistance", contract_ref: "oos.source-editor-assistance.v1", version: "1.0" },
         provider_output_schema_ref: "platform-engineering/security/schemas/source-editor-assistance.schema.json",

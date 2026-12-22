@@ -126,8 +126,13 @@ separate; a connection receipt is not model verification or routing acceptance.
    exact advertised effort values. Each route specifies a primary, zero to four
    ordered fallbacks and `on_exhausted: fail-closed`. There is no automatic model
    intelligence ranking or fixed provider preference. An absent task override
-   inherits the system default. A null route explicitly uses the existing source
-   binding. Boolean native effort values remain booleans, not strings.
+   inherits the parent workflow setting when present, otherwise the system
+   default. An explicit null choice leaves that task or default unassigned,
+   including when restoring an older revision. Profiles limit permissions.
+   They cannot supply a model. When the gateway records no assignment and zero
+   attempts, choose a registered model in **Models & routing**, then start a new
+   request. A retry of the original request retains its original decision.
+   Boolean native effort values stay booleans.
 6. Confirm `completed`, the owner receipt and the accepted configuration
    readback. The readback is of that receipt's revision; another operator may have
    advanced the current tip afterward. Refresh the registry before another edit.
@@ -245,6 +250,9 @@ requires exact source/composition acceptance before operating qualification.
 The registry carries the Platform-resolved routing source when the owner
 projection matches the current configuration revision and digest. Routing
 evidence is discarded if a concurrent change makes the reads disagree.
+Only the gateway can confirm that an empty choice blocks dispatch. Forward
+`routing.unassigned_behavior` only when the gateway reports `block` for that
+revision. A missing field leaves that behavior unconfirmed during upgrades.
 The Console can read one retained revision at
 `GET /v1/model-operations/configuration/{revision}` to compare its settings
 with the current configuration before requesting restoration. This read

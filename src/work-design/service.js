@@ -1,4 +1,4 @@
-import { selectionEvidence } from "../model-operations/selection-evidence.js";
+import { selectionEvidence, unassignedModelMessage } from "../model-operations/selection-evidence.js";
 import { nativeAdvisorInstruction, normalizeNativeAdvisorOutput } from "../advisor-draft-reply.js";
 import { advisorWorkInstruction } from "../advisor-work-instructions.js";
 import { createHash } from "node:crypto";
@@ -171,7 +171,10 @@ function assertProjection(request, projection, projectedRequest, contextCallerId
   return projection;
 }
 
-function gatewayFailure(error, correlationId) {
+function gatewayFailure(error, correlationId, taskKind) {
+  const missing = unassignedModelMessage(error.statusCode, error.payload, PROFILE_ID, taskKind);
+  if (missing) return new WorkDesignServiceError("ai_invocation_denied", missing,
+    { auditRef: error.payload.audit_ref, correlationId, retryable: false, statusCode: 409 });
   const reasons = Array.isArray(error.payload?.reasons)
     ? error.payload.reasons
     : [];
@@ -558,7 +561,7 @@ export function createWorkDesignService({
         }, { signal });
       } catch (error) {
         if (error instanceof WorkDesignUpstreamError) {
-          throw gatewayFailure(error, request.correlation_id);
+          throw gatewayFailure(error, request.correlation_id, request.task.kind);
         }
         throw error;
       }

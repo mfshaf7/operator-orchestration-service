@@ -1100,3 +1100,15 @@ test("Work Design apply fails closed on invalid acceptance and backend outcomes"
     (error) => error.code === "backend_readback_incomplete",
   );
 });
+
+test("unassigned workflow offers model setup without retrying a provider", async () => {
+  const runtime = service({ gatewayClient: { async invoke(input) {
+    throw new WorkDesignUpstreamError("upstream_rejected", "Gateway denied", { statusCode: 503, retryable: true,
+      payload: { policy_decision: "deny", reasons: ["model-not-configured"], audit_ref: "local-ledger:" + "a".repeat(64),
+        effective_selection: { revision: 0, configuration_digest: "sha256:" + "b".repeat(64),
+          selection_ref: "ai-routing-selection:" + "c".repeat(64), task: input.profile_id + "/" + input.task.kind, attempts: [] } } });
+  } } });
+  const request = assistRequest();
+  await assert.rejects(runtime.assist({ callerId: "governance-operations-console", packageId: request.package_ref, request }),
+    { code: "ai_invocation_denied", statusCode: 409, retryable: false, message: /Models & routing/ });
+});

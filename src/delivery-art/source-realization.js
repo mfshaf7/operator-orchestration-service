@@ -1,4 +1,4 @@
-import { selectionEvidence } from "../model-operations/selection-evidence.js";
+import { selectionEvidence, unassignedModelMessage } from "../model-operations/selection-evidence.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -334,6 +334,8 @@ export function createDeliveryArtSourceRealizationGatewayClient({
         );
       }
       if (!response.ok) {
+        const missing = unassignedModelMessage(response.status, payload, request.profile_id, request.task?.kind);
+        if (missing) throw new DeliveryArtSourceRealizationError("ai_model_not_configured", missing, { statusCode: 409 });
         throw new DeliveryArtSourceRealizationError(
           payload?.code ?? "delivery_art_source_realization_model_rejected",
           payload?.message ?? "Governed source realization rejected the request.",
