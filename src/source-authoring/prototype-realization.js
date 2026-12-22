@@ -27,6 +27,8 @@ function timestamp(value) {
   try { assertSourceCredentialTimestamp(value, "requested_at"); } catch { throw fail("command_invalid", "Prototype command time must be a valid timezone-qualified timestamp.", { statusCode: 400 }); }
 }
 function failure(error) {
+  if (error?.code === "ai_model_not_configured") return { code: error.code,
+    message: "No model is assigned. Choose one in Model Operations → Models & routing.", retryable: false };
   return { code: typeof error?.code === "string" ? error.code : "prototype_source_authoring_failed",
     message: "The bounded Prototype source operation did not complete; inspect its exact retained attempt before retrying.", retryable: Number(error?.statusCode ?? 500) >= 500 };
 }

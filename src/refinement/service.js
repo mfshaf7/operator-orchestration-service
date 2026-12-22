@@ -1,6 +1,6 @@
 import { refinementSelectedField, refinementFieldValueError } from "./catalog-fields.js";
 import { RefinementAdviceError, refinementAdviceTarget, refinementAdviceWorkContext, refinementPlanningSuggestion } from "./advice-context.js";
-import { selectionEvidence } from "../model-operations/selection-evidence.js";
+import { selectionEvidence, unassignedModelMessage } from "../model-operations/selection-evidence.js";
 import { advisorWorkInstruction } from "../advisor-work-instructions.js";
 import { cggContextDigest } from "../context-wire-digest.js";
 import { canonicalDigest } from "../delivery-art/canonical-json.js";
@@ -174,7 +174,10 @@ function assertProjection(request, projection, projectedRequest, contextCallerId
   return projection;
 }
 
-function gatewayFailure(error, correlationId) {
+function gatewayFailure(error, correlationId, taskKind) {
+  const missing = unassignedModelMessage(error.statusCode, error.payload, PROFILE_ID, taskKind);
+  if (missing) return new RefinementServiceError("ai_invocation_denied", missing,
+    { auditRef: error.payload.audit_ref, correlationId, retryable: false, statusCode: 409 });
   const reasons = Array.isArray(error.payload?.reasons) ? error.payload.reasons : [];
   if (
     error.code === "upstream_not_configured" ||
@@ -461,7 +464,7 @@ export function createRefinementService({
         });
       } catch (error) {
         if (error instanceof RefinementUpstreamError) {
-          throw gatewayFailure(error, request.correlation_id);
+          throw gatewayFailure(error, request.correlation_id, request.task.kind);
         }
         throw error;
       }

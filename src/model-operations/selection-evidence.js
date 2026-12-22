@@ -17,3 +17,17 @@ export function selectionEvidence(response, { profileId, taskKind }) {
   }
   return { effective_selection: structuredClone(evidence) };
 }
+
+// Only a task-bound gateway decision with zero attempts can establish that
+// no model received this request. Never infer this from an outage or denial.
+export function unassignedModelMessage(status, payload, profileId, taskKind) {
+  if (status !== 503 || payload?.policy_decision !== "deny" ||
+      !Array.isArray(payload.reasons) || payload.reasons.length !== 1 ||
+      payload.reasons[0] !== "model-not-configured" ||
+      typeof payload.audit_ref !== "string" || !/^local-ledger:[a-f0-9]{64}$/.test(payload.audit_ref) ||
+      !profileId || !taskKind || !payload.effective_selection) return null;
+  const { effective_selection } = selectionEvidence(payload, { profileId, taskKind });
+  return effective_selection.attempts.length === 0
+    ? "No model is assigned to this workflow. Choose one in Model Operations → Models & routing. No request was sent to a provider."
+    : null;
+}

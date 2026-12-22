@@ -12,6 +12,20 @@ function failedTurn(outcome) {
     } };
 }
 
+test("a missing model needs setup, with a bound audit and no provider attempts", async () => {
+  const payload = failedTurn("model-not-configured");
+  payload.effective_selection.attempts = [];
+  const client = createAgentConsoleGatewayClient({ baseUrl: "http://model.test",
+    fetchImpl: async () => Response.json(payload, { status: 503 }) });
+  await assert.rejects(client.invoke(invocation), { code: "agent_console_ai_model_not_configured",
+    statusCode: 409, message: /Models & routing/ });
+  payload.effective_selection.attempts = failedTurn("provider-busy").effective_selection.attempts;
+  await assert.rejects(client.invoke(invocation), { code: "agent_console_upstream_rejected" });
+  payload.effective_selection.attempts = [];
+  payload.effective_selection.task = "wrong/task";
+  await assert.rejects(client.invoke(invocation), { code: "governed_ai_selection_invalid" });
+});
+
 test("actual gateway outcomes retain busy, context capacity and completion uncertainty instead of claiming access rejection", async () => {
   for (const [outcome, code, status] of [["provider-busy", "agent_console_ai_provider_busy", 429], ["provider-context-exceeded", "agent_console_ai_context_capacity_exceeded", 413], ["provider-completion-unknown", "agent_console_ai_completion_unknown", 503]]) {
     let calls = 0;

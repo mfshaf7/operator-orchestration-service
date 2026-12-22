@@ -1,6 +1,6 @@
 import { canonicalStringify } from "../delivery-art/canonical-json.js";
 import { HttpError } from "../errors.js";
-import { selectionEvidence } from "../model-operations/selection-evidence.js";
+import { selectionEvidence, unassignedModelMessage } from "../model-operations/selection-evidence.js";
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
 
@@ -32,6 +32,8 @@ async function responseJson(response, label, invocation) {
     throw new HttpError(502, "agent_console_upstream_invalid", `${label} returned invalid JSON.`);
   }
   if (!response.ok) {
+    const missing = invocation && unassignedModelMessage(response.status, payload, invocation.profile_id, invocation.task?.kind);
+    if (missing) throw new HttpError(409, "agent_console_ai_model_not_configured", missing, payload);
     const failure = routedFailure(response, payload, invocation);
     if (failure === "provider-completion-unknown")
       throw new HttpError(503, "agent_console_ai_completion_unknown", "The model may still finish. Your draft is saved. No request was repeated.", payload);

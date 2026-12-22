@@ -367,6 +367,10 @@ test("routing readback is retained only for the exact owner revision and digest"
   platform.backends = async () => ({ ...await describe(), routing });
   const { service } = await fixture(t, platform);
   assert.deepEqual((await service.registry(identity)).routing, routing);
+  routing.unassigned_behavior = "implicit";
+  await assert.rejects(() => service.registry(identity), { statusCode: 502 });
+  routing.unassigned_behavior = "block";
+  assert.deepEqual((await service.registry(identity)).routing, routing);
   routing.tasks["profile/task"].source_task = "different/task";
   await assert.rejects(() => service.registry(identity), { statusCode: 502 });
   routing.tasks["profile/task"].source_task = null;
