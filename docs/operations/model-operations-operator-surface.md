@@ -256,3 +256,13 @@ Model and profile request lists reuse ordered reads while the source revision
 matches. A change during assembly can trigger a fresh read. A continuation
 means more items are available. Open the selected record for current details
 before deciding a request.
+
+### When an Agent Console question fails
+
+An ordinary question uses the current admitted observations and permits
+answers or clarification. Editor instructions require an admitted draft.
+If the selected model is too small for the complete request, reduce the
+selected context or choose a larger model. The system keeps the draft.
+If completion is uncertain, check the existing turn before asking again.
+A busy account can be retried after its other turn finishes. A policy
+denial remains a separate access decision.

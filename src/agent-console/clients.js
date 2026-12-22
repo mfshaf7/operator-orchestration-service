@@ -1,9 +1,26 @@
 import { canonicalStringify } from "../delivery-art/canonical-json.js";
 import { HttpError } from "../errors.js";
+import { selectionEvidence } from "../model-operations/selection-evidence.js";
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
 
-async function responseJson(response, label, modelOutcome = false) {
+// A failed invocation is also marked deny. Only a recorded, task-bound
+// attempt from the gateway can distinguish it from a policy rejection.
+function routedFailure(response, payload, invocation) {
+  if (!invocation || response.status !== 503 || payload?.policy_decision !== "deny" ||
+      typeof payload.audit_ref !== "string" || !/^local-ledger:[a-f0-9]{64}$/.test(payload.audit_ref) ||
+      !Array.isArray(payload.reasons) || payload.reasons.length !== 1 || !payload.effective_selection) return null;
+  const { effective_selection: evidence } = selectionEvidence(payload, {
+    profileId: invocation.profile_id, taskKind: invocation.task?.kind,
+  });
+  const outcomes = evidence.attempts.map(attempt => attempt.outcome);
+  const last = outcomes.at(-1);
+  if (outcomes.every(value => value === "provider-busy") && last && payload.reasons[0] === "no-suitable-fallback") return last;
+  if (last !== payload.reasons[0] || outcomes.slice(0, -1).some(value => !["provider-busy", "provider-unavailable"].includes(value))) return null;
+  return last;
+}
+
+async function responseJson(response, label, invocation) {
   const text = await response.text();
   if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
     throw new HttpError(502, "agent_console_upstream_oversized", `${label} response exceeded the bounded limit.`);
@@ -15,18 +32,13 @@ async function responseJson(response, label, modelOutcome = false) {
     throw new HttpError(502, "agent_console_upstream_invalid", `${label} returned invalid JSON.`);
   }
   if (!response.ok) {
-    if (modelOutcome && payload && typeof payload === "object" && payload.policy_decision !== "deny") {
-      const outcomes = (Array.isArray(payload.effective_selection?.attempts) ? payload.effective_selection.attempts : []).map(attempt => attempt.outcome);
-      const reasons = Array.isArray(payload.reasons) ? payload.reasons : [];
-      // A completed policy-allowed routing attempt is not an access denial.
-      // Unknown completion stays non-retryable and must never start a replay.
-      if (outcomes.includes("provider-completion-unknown") || reasons.includes("provider-completion-unknown"))
-        throw new HttpError(503, "agent_console_ai_completion_unknown", "The original advisor response was not confirmed. Your draft is retained; the provider may still finish. No request was automatically repeated.", payload);
-      if (outcomes.length && outcomes.every(outcome => outcome === "provider-busy"))
-        throw new HttpError(429, "agent_console_ai_provider_busy", "The selected AI account is busy with another request. Your draft is retained; wait for that request to finish before asking again.", payload);
-      if (outcomes.includes("provider-context-exceeded") || reasons.includes("provider-context-exceeded"))
-        throw new HttpError(413, "agent_console_ai_context_capacity_exceeded", "The selected model cannot fit this complete request. Choose a suitable model or a smaller scope; no context was silently removed.", payload);
-    }
+    const failure = routedFailure(response, payload, invocation);
+    if (failure === "provider-completion-unknown")
+      throw new HttpError(503, "agent_console_ai_completion_unknown", "The model may still finish. Your draft is saved. No request was repeated.", payload);
+    if (failure === "provider-busy")
+      throw new HttpError(429, "agent_console_ai_provider_busy", "The selected AI account is busy. Your draft is saved. Wait for the other request to finish before asking again.", payload);
+    if (failure === "provider-context-exceeded")
+      throw new HttpError(413, "agent_console_ai_context_capacity_exceeded", "The model cannot fit this request. Select a model with more room or send less context. Nothing was removed.", payload);
     throw new HttpError(
       response.status >= 500 ? 503 : response.status,
       "agent_console_upstream_rejected",
@@ -48,7 +60,7 @@ function postClient({ baseUrl, fetchImpl, headers, label, modelOutcome = false }
       body: canonicalStringify(body),
       signal,
     });
-    return responseJson(response, label, modelOutcome);
+    return responseJson(response, label, modelOutcome ? body : null);
   };
 }
 
