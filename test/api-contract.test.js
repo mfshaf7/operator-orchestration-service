@@ -356,34 +356,15 @@ test("planning repair request contract accepts terminal-child closeout metadata 
   assert.deepEqual(validateValueAgainstSchema(spec, requestSchema, body, "$request"), []);
 });
 
-test("idea consume response contract accepts intentionally blank target PI", () => {
-  const spec = loadOpenApiSpec();
-  const responseSchema = getJsonMediaType(
-    spec,
-    "POST",
-    "/v1/ideas/{idea_id}/consume",
-    "response",
-  ).schema;
-
-  const body = {
-    delivery_created: true,
-    delivery_pm2_phase: "Initiating",
-    delivery_record_ref: "openproject://work_packages/650",
-    delivery_record_system: "openproject",
-    delivery_ref: "openproject://work_packages/650",
-    delivery_status: "new",
-    idea_id: "idea-649",
-    owner_repo: "operator-orchestration-service",
-    record_ref: "openproject://work_packages/649",
-    record_system: "openproject",
-    source_updated: true,
-    status: "accepted",
-    target_pi: null,
-    updated_at: "2026-05-06T00:03:05.553Z",
-    workflow_id: "accepted-idea-delivery-consume",
-  };
-
-  assert.deepEqual(validateValueAgainstSchema(spec, responseSchema, body, "$response"), []);
+test("accepted ideas queue without a target, including uncommitted work", () => {
+  const spec=loadOpenApiSpec();
+  const send=spec.paths["/v1/ideas/{idea_id}/consume"].post;
+  const media=send.responses["202"].content["application/json"];
+  assert.equal(send.responses["200"],undefined);
+  assert.equal(media.example.status,"pending");
+  assert.equal(media.example.target_ref,null);
+  assert.deepEqual(validateValueAgainstSchema(spec,media.schema,media.example,"$response"),[]);
+  assert.equal(spec.paths["/v1/delivery-intake/decisions"].post.responses["200"].content["application/json"].schema.$ref,media.schema.$ref);
 });
 
 test("orchestration run-control identifiers enforce canonical API bounds", () => {

@@ -1141,3 +1141,83 @@ test('Continuations use the opened history, refresh observes new activity even w
   h.version(0);
   await assert.rejects(h.service.getHistory(input), { code: 'proposal_not_found' });
 });
+
+test("Intake matches the applied event to its packet in one original read and rejects ambiguous or copied events",async()=>{
+  const activities=[];
+  const harness=createHarness({activities,currentRecord:readyRecord()});
+  const request={callerId:"operator:workspace-owner",correlationId:"correlation:inspect",proposalId:"idea-851"};
+  const applied=await harness.service.applyHandoff({...request,application:handoffApplication()});
+  const service=harness.reopen();
+  const start=harness.calls.length;
+  const {projection,event}=await service.getIntakeEvidence(request);
+  assert.equal(event.actor.id,applied.event.actor.id);
+  assert.equal(event.occurred_at,applied.event.occurred_at);
+  assert.equal(projection.handoff.target_record_ref,"openproject://work_packages/901");
+  assert.equal(harness.calls.slice(start).filter(([op])=>op==="listProposalActivities").length,1);
+  assert.equal(await service.handoffEvent(request.proposalId,applied.receipt.receipt_ref,"packet:different"),null);
+  const original=activities.at(-1);
+  const author=original.userRef;
+  original.userRef="/api/v3/users/99999";
+  assert.equal((await service.getIntakeEvidence(request)).event,null);
+  original.userRef=author;
+  const duplicate={...event,event_id:proposalEventId(request.proposalId,"another-application:applied")};
+  activities.push({...original,id:302,comment:encodeProposalEvent(duplicate)});
+  assert.equal((await service.getIntakeEvidence(request)).event,null);
+});
+
+test("Delivery Intake validates a prepared proposal before queuing and once more at the acceptance boundary",async()=>{
+  const harness=createHarness({currentRecord:readyRecord()});
+  const input={callerId:"operator:workspace-owner",application:handoffApplication(),proposalId:"idea-851"};
+  const original=harness.storedRecord();
+  const preview=await harness.service.describeHandoff(input);
+  assert.equal(preview.version,"version-19");
+  assert.equal(preview.sourceId,original.ideaId);
+  assert.deepEqual(harness.storedRecord(),original);
+  const actions=()=>harness.calls.filter(([name])=>name==="consumeAcceptedIdea").length;
+  assert.equal(actions(),0);
+  const stale={...input,application:{...input.application,source:{...input.application.source,record_version:"version-18"}}};
+  await assert.rejects(harness.service.applyHandoff({...stale,intake:{beforeApply(){assert.fail("stale")}}}),{code:"proposal_version_stale"});
+  let accepts=0;
+  const applied=await harness.service.applyHandoff({...input,intake:{beforeApply(){assert.equal(actions(),0);accepts++}}});
+  assert.equal(accepts,1);
+  assert.equal(actions(),1);
+  assert.equal(applied.receipt.target_record_ref,"openproject://work_packages/901");
+  const recovered=await harness.service.applyHandoff({...input,intake:{recover:true,beforeApply(){}}});
+  assert.equal(recovered.replayed,true);
+  assert.equal(actions(),1);
+});
+
+test("Intake preserves the declined proposal and applies its resubmission only once", async (t) => {
+  const { createIntakeReview } = await import("../src/delivery-ingress/intake-review.js");
+  const { intakeRoutes } = await import("../src/delivery-ingress/intake-routes.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const harness = createHarness({ currentRecord: readyRecord() });
+  const input = { callerId: "operator:workspace-owner", application: handoffApplication(), proposalId: "idea-851" };
+  const routes = intakeRoutes({ proposalWorkflowService: harness.service });
+  const writes = () => harness.calls.filter(([name]) => name === "consumeAcceptedIdea").length;
+  const root = mkdtempSync(tmpdir() + "/intake-proposal-");
+  const queue = createIntakeReview({ root, routes });
+  t.after(() => {
+    queue.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const sender = { callerId: input.callerId, actor: "operator:sender", correlationId: "submit" };
+  const reviewer = { ...sender, actor: "operator:reviewer", correlationId: "review" };
+  const first = await queue.submit("proposal", input, sender);
+  const reason = "Deferred until the next quarter";
+  await queue.decide({ id: first.id, action: "decline", reason }, reviewer);
+  const next = await queue.submit("proposal", input, sender, first.id);
+  assert.notEqual(first.id, next.id);
+  assert.equal(writes(), 0);
+  const command = { id: next.id, action: "accept" };
+  const result = await queue.decide(command, reviewer);
+  assert.equal(result.target_ref, "openproject://work_packages/901");
+  assert.ok(result.receipt_ref);
+  assert.equal(result.sender, sender.actor);
+  assert.equal(result.reviewer, reviewer.actor);
+  assert.deepEqual(await queue.decide(command, reviewer), result);
+  assert.equal(writes(), 1);
+  const decisions = await queue.list(new URLSearchParams("view=decided"), reviewer);
+  assert.equal(decisions.rows.find((row) => row.id === first.id).reason, reason);
+});

@@ -686,7 +686,17 @@ export function createProposalWorkflowService({
     return { events, record, recordId };
   }
 
-  async function getProjection({ callerId, correlationId, proposalId }) {
+  function appliedEvent(events, proposalId, receiptRef, packetRef) {
+    if (!receiptRef || !packetRef) return null;
+    const matches = events.filter(event => event.event_type === "handoff-applied" &&
+      event.proposal_id === proposalId && event.receipt_refs.includes(receiptRef));
+    const [event] = matches;
+    if (matches.length !== 1 || event.actor.kind !== "operator" ||
+        proposalHandoffApplicationReceiptRef(proposalId, event.command_id, packetRef) !== receiptRef) return null;
+    return event;
+  }
+
+  async function readProjection({ callerId, correlationId, proposalId }) {
     const { events, record } = await getRecordAndEvents(proposalId);
     const projection = projectionFromRecord(record, events);
     audit?.emit({
@@ -697,7 +707,11 @@ export function createProposalWorkflowService({
       record_version: projection.record_version,
       status: "succeeded",
     });
-    return projection;
+    return { projection, events };
+  }
+
+  async function getProjection(request) {
+    return (await readProjection(request)).projection;
   }
 
   // A continuation names the exact immutable history the caller opened.
@@ -1016,7 +1030,29 @@ export function createProposalWorkflowService({
         record_version: projection.record_version, events: events.slice(-100), next_cursor: null }) });
   }
 
+  async function describeHandoff({application,proposalId,callerId,correlationId}) {
+    assertProposalHandoffApplication(application);
+    assertHandoffApplicationBinding({application,callerId,proposalId});
+    const record = await openProjectClient.getIdea(parseIdeaId(proposalId));
+    if (!record || record.ideaId !== proposalId || record.deliveryRef ||
+        application.source.record_version !== proposalRecordVersion(record.lockVersion)) {
+      throw new HttpError(409,"proposal_version_stale","Check the current proposal and any linked Epic before sending.");
+    }
+    const state = parseProposalState(record.workflowState, record.updatedAt);
+    const failureReceiptRef = proposalHandoffApplicationFailureReceiptRef(proposalId,application.application_id,application.source.handoff_packet_ref);
+    assertHandoffReady({application,record,state,failureReceiptRef});
+    assertHandoffSourcePrecondition({application,record,state});
+    await verifyRouteRepository({callerId,correlationId,route:state.route});
+    const events=await readAllEvents(parseIdeaId(proposalId));
+    const notes=events.filter(event=>event.event_type==="handoff-prepared" && event.proposal_id===proposalId &&
+      event.record_version===application.source.record_version);
+    const summary=[notes.length===1 && notes[0].summary,record.body].filter(Boolean).join("\n\n");
+    return {sourceId:proposalId,version:application.source.record_version,title:record.title,
+      summary,owner:targetOwnerRepo(state)};
+  }
+
   async function applyHandoff({
+    intake,
     application,
     callerId,
     correlationId,
@@ -1046,6 +1082,9 @@ export function createProposalWorkflowService({
         event.event_type === "handoff-applied",
     );
 
+    if (intake && !intake.recover && (record.deliveryRef || application.source.record_version !== proposalRecordVersion(record.lockVersion))) {
+      throw new HttpError(409,"proposal_version_stale","The proposal changed. Review its current version before sending it again.");
+    }
     if (state.handoff.state === "applied") {
       if (
         state.handoff.packet_ref !== application.source.handoff_packet_ref ||
@@ -1057,6 +1096,7 @@ export function createProposalWorkflowService({
           "Proposal handoff was already applied by a different application request.",
         );
       }
+      intake?.beforeApply();
       const event = existingAppliedEvent ?? buildHandoffApplicationEvent({
         application,
         occurredAt: state.updated_at,
@@ -1095,6 +1135,7 @@ export function createProposalWorkflowService({
       status: "requested",
     });
 
+    intake?.beforeApply();
     let target;
     try {
       target = await deliveryIngressService.apply({
@@ -1107,7 +1148,7 @@ export function createProposalWorkflowService({
         sourceContext: { currentRecord: record, recordId },
       });
     } catch (error) {
-      if (isDeliveryIngressPreconditionError(error)) {
+      if (intake || isDeliveryIngressPreconditionError(error)) {
         throw error;
       }
       const failedAt = timestampAfter(state.updated_at);
@@ -1355,16 +1396,23 @@ export function createProposalWorkflowService({
     applyCommand:tracked(applyCommand),
     checkRepositoryReadiness,
     resolveRepositoryGate:tracked(resolveRepositoryGate),
+    describeHandoff,
     applyHandoff:tracked(applyHandoff),
     acknowledgePrototypeHandoff:tracked(acknowledgePrototypeHandoff),
     getEvent,
     getHistory,
     getProjection,
-    async handoffEvent(proposalId, receiptRef) {
-      const events = await readAllEvents(parseIdeaId(proposalId));
-      const matches = events.filter(event => event.event_type === "handoff-applied" &&
-        event.proposal_id === proposalId && event.receipt_refs.includes(receiptRef));
-      return matches.length === 1 ? matches[0] : null;
+    async handoffEvent(proposalId, receiptRef, packetRef) {
+      return appliedEvent(await readAllEvents(parseIdeaId(proposalId)), proposalId, receiptRef, packetRef);
+    },
+    async getIntakeEvidence(request) {
+      // Reuse the trusted journal already read for this individual projection.
+      // Do not add journal reads to the batched register or expose the journal.
+      const {projection, events} = await readProjection(request);
+      const {handoff} = projection;
+      const event = handoff.state === "applied" && projection.route?.target === "delivery"
+        ? appliedEvent(events, request.proposalId, handoff.target_receipt_ref, handoff.packet_ref) : null;
+      return {projection, event};
     },
     async intakePageReader(proposalIds) {
       const ids = [...new Set(proposalIds.map(parseIdeaId))];

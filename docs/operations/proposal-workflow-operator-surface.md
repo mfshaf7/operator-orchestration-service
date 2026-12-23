@@ -190,33 +190,19 @@ Completed Disposition remains unchanged; refresh Proposal before preparing the
 downstream handoff. Provisioning and gate resolution do not grant Workspace
 Intake, inventory, Delivery Catalog, or product admission.
 
-## Apply A Prepared Delivery Handoff
+## Send a prepared Delivery handoff
 
-After a fresh Projection reports all of the following:
+For an accepted Proposal routed to Delivery with a ready handoff and resolved
+or unnecessary repository, choose **Send to Delivery Intake**. Retain the
+application ID, packet reference, authenticated caller and source version.
+The previous `POST /v1/proposals/{proposal_id}/handoff/apply` route also
+returns the Intake request (202). The Proposal remains accepted. The sender
+can inspect its status again or withdraw the pending request in Delivery.
 
-- lifecycle status `accepted`
-- route target `delivery`
-- handoff state `ready`
-- repository gate `resolved` or `not-required`
-
-submit `POST /v1/proposals/{proposal_id}/handoff/apply`. Bind the request to
-the current `record_ref`, `record_version`, status, and `handoff.packet_ref`.
-Use a stable `application_id` and set `operator.id` to the authenticated caller.
-
-The first successful application returns HTTP `201`. OOS creates or reuses one
-top-level Delivery Epic, persists its backlink and deterministic application
-receipt on the Proposal, and records one immutable `handoff-applied` event. The
-Proposal remains `accepted`; Delivery completion reconciliation is what may
-later move it to `implemented`. The internal target call uses the neutral
-Delivery ingress boundary; the Proposal request and receipt contract do not
-change.
-
-An exact replay returns HTTP `200` with `replayed: true`. Do not create a new
-application ID merely because a response was interrupted. Retry the same
-logical application so OOS can prove or repair partial success without
-duplicating the Delivery target. When the Projection version changed, retain
-the `application_id` and packet reference but bind the retry to the refreshed
-source version.
+Follow [Delivery Intake](delivery-workflow-operator-surface.md#review-incoming-work-in-delivery-intake)
+to accept or decline. Acceptance alone allows OOS to create or reuse one
+Epic and confirm the backlink, application receipt and handoff event. A
+later Delivery closeout may mark the Proposal implemented.
 
 ## History And Recovery
 

@@ -98,6 +98,18 @@ export function createDeliveryActivityReader({client, proposals, verify, clock})
   const pending = new Map();
   let retained;
   let epoch = 0;
+  let lastDenial = 0;
+  function invalidate(denied = false) {
+    epoch++;
+    if (denied) lastDenial = epoch;
+    previous.clear();
+    pending.clear();
+    retained = undefined;
+  }
+  function assertCurrent(generation) {
+    if (generation < lastDenial) throw new HttpError(403,"delivery_activity_denied","Activity access changed.");
+    if (generation !== epoch) throw changed();
+  }
   // Keep only rendered summaries for the current caller. An authorization
   // failure fences in-flight builds along with retained data.
   let previous = new Map();
@@ -129,9 +141,12 @@ export function createDeliveryActivityReader({client, proposals, verify, clock})
     if (!marker && target.originIdeaRef) {
       try {
         check(readProposal && marker !== undefined && /^idea-[1-9]\d*$/.test(target.originIdeaRef));
-        const {data} = await verify(target,context.callerId,context.correlationId,{target,source_kind:"proposal"},readProposal);
+        const {data, reason} = await verify(target,context.callerId,context.correlationId,{target,source_kind:"proposal"},readProposal);
+        // Missing historical evidence is different from an incomplete read.
+        // Reuse a fully checked journal, but continue to withhold the total.
+        if (reason === "link-only") return {events, partial:true, handoff:true, reusable:!partial};
         check(data?.source_ref === "openproject://work_packages/" + target.originIdeaRef.slice(5) && data.receipt_ref);
-        const event = await proposals.handoffEvent(target.originIdeaRef,data.receipt_ref);
+        const event = await proposals.handoffEvent(target.originIdeaRef,data.receipt_ref,data.packet_ref);
         check(event && event.actor.kind === "operator");
         events.push(present(target,{area:"Intake", title:"Proposal handoff recorded", operator:event.actor.id,
           actor:event.actor.id, evidence:data.receipt_ref, time:event.occurred_at},context.operatorId));
@@ -153,9 +168,10 @@ export function createDeliveryActivityReader({client, proposals, verify, clock})
     };
     const deadline = Date.now()+9000;
     const events = [], seen = new Set();
-    let partial = false, verified = 0, bytes = 0, handoffs = 0;
+    let partial = false, completeRead = true, verified = 0, bytes = 0, handoffs = 0;
     outer: for (let page=1; page<=Math.ceil(stamp.delivery.total/25); page++) {
-      if (Date.now() > deadline) { partial = true; break; }
+      assertCurrent(generation);
+      if (Date.now() > deadline) { partial = true; completeRead = false; break; }
       const result = await client.listDeliveryRegisterPage({scope:"history", activityIndex:true, limit:25, page});
       check(result.page.number === page && result.page.total === stamp.delivery.total && result.targets.length <= 25);
       check(result.page.has_more === (page*25 < stamp.delivery.total));
@@ -167,25 +183,27 @@ export function createDeliveryActivityReader({client, proposals, verify, clock})
       const ids = result.targets.filter(t=>!reuse(t).previous).map(t => t.originIdeaRef).filter(v => /^idea-[1-9]\d*$/.test(v));
       let readProposal;
       try { if (ids.length) readProposal = await proposals.intakePageReader(ids); }
-      catch(error) { access(error); partial = true; }
+      catch(error) { access(error); partial = true; completeRead = false; }
       for (let start = 0; start < result.targets.length; start+=3) {
-        if (Date.now() > deadline) { partial = true; break outer; }
+        assertCurrent(generation);
+        if (Date.now() > deadline) { partial = true; completeRead = false; break outer; }
         const batch = await Promise.allSettled(result.targets.slice(start,start+3).map(async target => {
           const cached = reuse(target);
           const entry = cached.previous ?? {time:clock().getTime(),
             value:await readTarget(target,context,automation,readProposal,deadline)};
-          if (!entry.value.partial) next.set(cached.proof,entry);
+          if (!entry.value.partial || entry.value.reusable) next.set(cached.proof,entry);
           return entry.value;
         }));
         for (const row of batch) if (row.status === "rejected") access(row.reason);
         for (const row of batch) {
-          if (row.status === "rejected") { partial = true; continue; }
+          if (row.status === "rejected") { partial = true; completeRead = false; continue; }
+          if (row.value.partial && !row.value.reusable) completeRead = false;
           verified++;
           if (row.value.handoff) handoffs++;
           partial ||= row.value.partial;
           for (const event of row.value.events) {
             bytes += Buffer.byteLength(JSON.stringify(event));
-            if (bytes > 12*1024*1024) { partial = true; break outer; }
+            if (bytes > 12*1024*1024) { partial = true; completeRead = false; break outer; }
             events.push(event);
           }
         }
@@ -197,28 +215,36 @@ export function createDeliveryActivityReader({client, proposals, verify, clock})
     check(new Set(events.map(e => e.id)).size === events.length);
     const revision = sourceRevisionDigest([key,events]);
     const snapshot = {key, revision, events, partial, handoffs, at:clock().getTime()};
-    if (generation !== epoch) throw new HttpError(403,"delivery_activity_denied","Activity access changed.");
+    assertCurrent(generation);
     // Carry verified rows forward even if a slow cold scan hit its deadline.
     // Only the next scope-checked page may select them, and only by revision.
     previous = next;
-    if (!partial) retained = snapshot;
+    if (completeRead && verified === stamp.delivery.total) retained = snapshot;
     return snapshot;
   }
 
-  return async function read(context) {
+  async function read(context) {
+    const generation = epoch;
     const {q,area,person,offset,limit,revision} = selection(context.query);
     try {
       check(client && context.callerId && context.operatorId);
       const results = await Promise.allSettled([client.probeIntakeSources(),client.getWorkDesignAutomationUserRef()]);
       for (const item of results) if (item.status === "rejected") access(item.reason);
+      assertCurrent(generation);
       const [stamp,automation] = results.map(item => item.value);
       check(/^\/api\/v3\/users\/[1-9]\d*$/.test(automation) && Number.isSafeInteger(stamp?.delivery?.total) && stamp.delivery.total >= 0);
       const key = sourceRevisionDigest([context.callerId,context.operatorId,automation,stamp]);
       const age = clock().getTime() - retained?.at;
       let snapshot = retained;
       if (snapshot?.key !== key || !(age >= 0 && age < 60_000)) {
-        if (!pending.has(key)) pending.set(key,collect(context,stamp,automation,key,epoch).finally(() => pending.delete(key)));
+        if (!pending.has(key)) {
+          const job = collect(context,stamp,automation,key,generation).finally(() => {
+            if (pending.get(key) === job) pending.delete(key);
+          });
+          pending.set(key,job);
+        }
         snapshot = await pending.get(key);
+        assertCurrent(generation);
       }
       if (revision && snapshot.revision !== revision) throw changed();
       const rows = [];
@@ -236,14 +262,15 @@ export function createDeliveryActivityReader({client, proposals, verify, clock})
         handoff_total:snapshot.partial ? null : snapshot.handoffs,
         partial:snapshot.partial, more:rows.length > limit, events:rows.slice(0,limit)};
     } catch (error) {
-      if (error?.statusCode !== 409) {
+      if (generation === epoch && [401,403].includes(error?.statusCode)) invalidate(true);
+      else if (generation === epoch && error?.statusCode !== 409) {
         retained = undefined;
-        previous = new Map();
-        if ([401,403].includes(error?.statusCode)) epoch++;
+        previous.clear();
       }
       access(error);
       if (error?.statusCode === 409) throw error;
       throw unavailable();
     }
-  };
+  }
+  return Object.assign(read, { invalidate });
 }

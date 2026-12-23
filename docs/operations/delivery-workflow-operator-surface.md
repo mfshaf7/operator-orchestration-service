@@ -91,8 +91,8 @@ Primary start-here decision surface:
 
 - [platform-engineering OpenProject start-delivery-initiative](https://github.com/mfshaf7/platform-engineering/blob/main/products/openproject/runbooks/start-delivery-initiative.md)
 
-1. `POST /v1/ideas/{idea_id}/consume`
-   - creates the top-level `Epic` shell only
+1. In Delivery → Intake, review a request sent from Proposal or Prototype Studio.
+   - An explicit acceptance creates or reuses one top-level Epic.
    - does not auto-create PI objectives, stories, or tasks
 2. initiative framing on the `Epic`
    - keep backlog work at `Feature`, `Risk`, and explicit backlog `Defect`
@@ -286,7 +286,7 @@ Use this as the broker-side view of the planning workflow:
 
 | Phase | Main Broker Surface | Key Gates |
 | --- | --- | --- |
-| `consume` | `POST /v1/ideas/{idea_id}/consume` | `consume-top-level-shell-only`, `consume-must-use-proposal-handoff` |
+| `consume` | `POST /v1/delivery-intake/decisions` (accept) | `consume-top-level-shell-only`, `consume-must-use-proposal-handoff` |
 | `frame` | `POST /v1/delivery-work-items`, `POST /v1/delivery-work-items/{work_item_id}/update` | `backlog-feature-must-stay-umbrella-shaped`, `active-non-epic-must-not-stay-uncommitted` |
 | `pi-plan` | `POST /v1/delivery-initiatives/{delivery_id}/governance`, `POST /v1/delivery-initiatives/{delivery_id}/plan/apply`, `POST /v1/delivery-work-items`, `POST /v1/delivery-work-items/{work_item_id}/update` | `pi-committed-initiative-must-have-pi-objective`, `target-pi-required-on-committed-leaf-types`, `committed-non-epic-must-carry-non-backlog-iteration`, `roadmap-version-must-match-target-pi-projection` |
 | `elaborate` | `POST /v1/delivery-initiatives/{delivery_id}/plan/apply`, `POST /v1/delivery-work-items`, `POST /v1/delivery-work-items/{work_item_id}/move`, `POST /v1/delivery-work-items/bulk-update` | `story-and-task-parent-must-be-committed`, `target-pi-required-on-committed-leaf-types`, `committed-non-epic-must-carry-non-backlog-iteration`, `pi-committed-feature-must-have-open-leaf-child`, `backlog-feature-child-scope-must-stay-non-executable` |
@@ -1566,11 +1566,9 @@ new superseding artifact and an explicit ART decision.
 - `POST /v1/ideas/{idea_id}/closeout`
 - `POST /v1/ideas/delivery-closeouts/reconcile`
 
-`POST /v1/ideas/{idea_id}/consume` creates one top-level `Epic` shell in
-`Workspace Delivery ART`. It is the initiative entry point, not the place to
-pre-expand a full execution tree. When the durable initiative owner is already
-known, the same consume route may also set top-level `owner_repo` so the epic
-lands with machine-readable ownership from the first write.
+The legacy consume route queues an accepted idea for review. An operator must
+accept it in Delivery → Intake before OOS creates or reuses the Epic. Preserve
+the source, optional PI and repository when resuming an interrupted acceptance.
 
 Normal top-level initiative closeout attempts the linked Proposal transition
 after Delivery is durably `done`. Read `source_closeout_status` in the close
@@ -2284,6 +2282,62 @@ all sessions. The completed child summary counts children with archived
 detail separately when no approved link or read failure takes precedence.
 These fields confer no readiness or permission to close work.
 
+## Review incoming work in Delivery Intake
+
+In Proposal or Prototype Studio, choose **Send to Delivery Intake**. The source
+keeps its current status. Home counts pending and interrupted handoffs separately
+from the historical Epic list. Open **Delivery → Intake → For review**. Review
+the intended outcome, source, sender and repository before acting.
+
+- Close to decide later. The handoff stays in this list.
+- **Accept for Work Design** rechecks the prepared version or exact approved
+  Prototype packet and applicable readiness. A confirmed result links the
+  Epic. Open Work Design to plan it. Execution has its own controls.
+- **Decline** needs a reason of 1 to 500 characters. The sender can instead
+  choose **Withdraw** while the request is pending. Neither changes the
+  original item. Send again deliberately from the source to start a fresh review.
+- **Decisions** retains who decided, when, the reason for declining or the
+  accepted target. **Linked Epics** also includes older work. Missing historical
+  evidence never creates a pending handoff.
+
+A changed source or a failed check before writing keeps the request pending.
+If a check fails after the service starts applying the decision, reload the
+request and inspect the original Epic. Only the original reviewer can use
+**Resume acceptance**. This repeats the same operation against the original
+backlinks and receipt. Never create another Epic or silently reset the decision.
+If recovery still fails, retain the request ID and check the owner's evidence.
+
+### Service contract and recovery
+
+- A caller-specific credential and a bound operator are required. The Console
+  checks the signed-in operator, role, authority and expiration for reads and
+  writes. OOS checks the principal against its configured binding. The current
+  installation allows one operator to act in both capacities. It does not
+  enforce a separate approver or provide tenant isolation.
+- `POST /v1/delivery-intake/requests` sends a Proposal or Prototype application.
+  Older application endpoints and the accepted idea consume endpoint also
+  return a request (202). An exact replay can return the existing status.
+  After a decline or withdrawal, cite its ID in `x-intake-previous`.
+- `GET /v1/delivery-intake/requests` supports `view=pending` or `view=decided`,
+  search, page sizes 25, 50 or 100 and aligned offsets. Use `view=counts`
+  alone for Home. Use `source=proposal:idea-851` or `source=prototype:sample`
+  alone for the latest decision. Source and status are checked independently
+  from the OpenProject target.
+- `POST /v1/delivery-intake/decisions` accepts the request ID and action
+  (`accept`, `decline` or `withdraw`). Supply `reason` only for a decline.
+  A request ID is never a target receipt.
+- Protect `OOS_ART_WORK_STATE_ROOT/delivery-intake-requests` as private
+  durable state. Include it in a consistent snapshot with its journal and
+  source evidence. Quiesce the writer for file-level backup or restore.
+  The request store is distinct from the rebuildable linked-Epic index.
+  Terminal rows drop the stored command. The original sender, reviewer,
+  decision and source summary remain. No private command belongs in logs.
+- Update the service first with submissions paused across old clients, then
+  update the Console and verify both routes before reopening. To roll back,
+  pause submissions and decisions and reconcile in-flight acceptance first.
+  Preserve the store and existing target receipts. A legacy writer would
+  bypass the checkpoint, so keep that writer disabled during rollback.
+
 ## Delivery Home and Intake reads
 
 `GET /v1/delivery-activity` requires an authenticated caller and its bound
@@ -2316,3 +2370,35 @@ invalidates retained activity.
 and `origin=prototype`. Choose 25, 50 or 100 rows and keep the selection
 when following a cursor. Recorded and Unverified counts follow the selected
 filters. `handoff_total` describes the unfiltered population.
+
+For a direct link, use the Epic number or the original source reference.
+A complete OpenProject work package reference matches the source Proposal.
+A complete Studio reference such as `record://prototypes/sample` matches
+that exact Prototype. A shorter plain text search still matches multiple
+names. Check the original receipt only after identifying a unique link.
+
+A register entry represents a linked Epic. `consumed` requires an applied
+receipt. A Proposal with a reciprocal link, no route, no requested transfer
+and no packet, target or receipt can supply `linked_proposal_ref` on an
+`unverified` row. The exact lookup returns an issue with reason `link-only`.
+Conflicting record identifiers produce `conflict`. Neither result authorizes
+a retry of the transfer. Only the original applied event matched by Proposal,
+command, packet and receipt supplies a direct transfer's date and recorder.
+An unavailable event leaves these fields empty. The service identity alone
+does not establish who approved the work.
+
+Both projects are checked before reuse. Within 30 seconds the register can
+use compact project checks. Changes require checking full revisions and
+enumerating Delivery again, including removals. In memory, unchanged,
+positively matched Proposal summaries can be reused if the Proposal revision,
+caller, Epic identity, version and relevant fields still match. Recheck
+uncertain rows and Prototype applications. The oldest proof bounds the
+five-minute lifetime. Only the checked summary survives a service restart.
+A new transfer invalidates the register and activity together. A contradictory
+exact lookup invalidates cached evidence. Access refusal clears retained
+results and fences earlier reads.
+
+Home may reuse a fully checked journal with a reciprocal link and no
+applied receipt. Keep coverage partial and the handoff total unknown.
+Do not add an event for that link. Incomplete reads, unavailable sources
+and contradictions do not qualify for this reuse.

@@ -23,6 +23,7 @@
     { "method": "get", "path": "/v1/delivery-initiatives" },
     { "method": "get", "path": "/v1/delivery-activity" },
     { "method": "get", "path": "/v1/delivery-intake/register" },
+    { "method": "get", "path": "/v1/delivery-intake/requests" },
     { "method": "get", "path": "/v1/delivery-intake/sources" },
     { "method": "get", "path": "/v1/delivery-initiatives/{delivery_id}/history" },
     { "method": "get", "path": "/v1/orchestration/runs/{run_id}" },

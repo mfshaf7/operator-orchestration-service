@@ -32,7 +32,7 @@ function rehearsal(t, size = 45) {
       },
       async readTarget({recordId}) {
         return {target:targets[recordId-1],source_kind:"prototype",application:{
-          ingress_id:"prototype-"+recordId,source:{record_ref:"record:prototype",packet_ref:"packet:test",custody,baseline_ref:"base:test"},
+          ingress_id:"prototype-"+recordId,source:{record_ref:"record://prototypes/entry-"+recordId,packet_ref:"packet:test",custody,baseline_ref:"base:test"},
           target:{record_ref:ref(recordId),owner_repo:"alpha"}, operator_decision:{ operator_id:"operator" },
           receipt:{receipt_ref:"receipt:prototype",custody:{uri:"private:proof"}}
         }};
@@ -120,6 +120,9 @@ test("new Proposal and Prototype handoffs invalidate old cursors and preserve or
   const onlyPrototype = await s.read({origin:"prototype"});
   assert.deepEqual(onlyPrototype.counts,{consumed:1,unverified:0});
   assert.equal(onlyPrototype.handoff_total,47);
+  assert.equal((await s.read({q:"record://prototypes/entry-47"})).rows[0].delivery_id,"delivery-47");
+  assert.equal((await s.read({q:"record://prototypes/entry-4"})).total,0);
+  assert.equal((await s.read({q:"entry-4"})).total,1);
   assert.equal((await s.read({origin:"proposal", q:"#47"})).total,0);
 });
 test("concurrent operators share work only within a caller, no scan on later pages",async t=>{
@@ -277,4 +280,86 @@ test("origin scopes both counts and exact searches without changing the workspac
   assert.equal(other.total, 0);
   await assert.rejects(s.read({origin:"all", cursor:first.next_cursor}), {statusCode:409});
   await assert.rejects(s.read({origin:"invalid"}), {statusCode:400});
+});
+
+test("only reciprocal Proposal links can identify a source without a receipt",async t=>{
+  const s=rehearsal(t,1);
+  const target="openproject://work_packages/1";
+  const linked="openproject://work_packages/2";
+  s.targets[0].originIdeaRef="idea-2";
+  const projection={proposal_id:"idea-2",record_ref:linked,delivery_ref:target,route:null,handoff:{state:"not-requested"}};
+  s.deps.proposalWorkflowService.getProjection=async()=>projection;
+  const page=await s.read({q:linked});
+  assert.deepEqual(page.counts,{consumed:0,unverified:1});
+  assert.equal(page.rows[0].linked_proposal_ref,linked);
+  assert.equal(page.rows[0].receipt_ref,null);
+  const inspect=()=>s.reader.readIntake({callerId:"console",deliveryId:"delivery-1"});
+  const exact=await inspect();
+  assert.deepEqual(exact.sources,[]);
+  assert.equal(exact.issues[0].reason,"link-only");
+  assert.equal(exact.issues[0].linked_proposal_ref,linked);
+  projection.delivery_ref="openproject://work_packages/3";
+  const conflict=await inspect();
+  assert.equal(conflict.issues[0].reason,"conflict");
+  assert.equal(conflict.issues[0].linked_proposal_ref,undefined);
+  assert.equal((await s.read()).rows[0].linked_proposal_ref,undefined);
+  projection.delivery_ref=null;
+  assert.equal((await inspect()).issues[0].linked_proposal_ref,undefined);
+});
+
+test("receipt date comes from the applied event, never the latest Proposal edit",async t=>{
+  const s=rehearsal(t,1);
+  const owner=s.deps.proposalWorkflowService;
+  const projection=await owner.getProjection({proposalId:"idea-1"});
+  projection.updated_at="2026-11-23T10:23:00Z";
+  const event={occurred_at:"2026-08-16T03:10:00Z",actor:{id:"service"}};
+  owner.getIntakeEvidence=async()=>({projection,event});
+  const exact=()=>s.reader.readIntake({callerId:"console",deliveryId:"delivery-1"});
+  assert.equal((await s.read()).rows[0].recorded_at,undefined);
+  const row=(await exact()).sources[0];
+  assert.equal(row.recorded_at,event.occurred_at);
+  assert.equal(row.actor,"service");
+  owner.getIntakeEvidence=async()=>({projection,event:null});
+  const missing=(await exact()).sources[0];
+  assert.equal(missing.recorded_at,null);
+  assert.equal(missing.actor,null);
+});
+
+test("Delivery edits reuse only unchanged confirmed Proposal summaries under the same checked scope", async t=>{
+  const s=rehearsal(t,104);
+  for (const target of s.targets) target.recordVersion=1;
+  const batches=[];
+  let sourceVersion=1;
+  s.deps.intakeOptions.probe=async()=>({
+    delivery:{total:s.targets.length,version:s.version},proposals:{total:104,version:sourceVersion}});
+  s.deps.proposalWorkflowService.intakePageReader=async ids=>{
+    batches.push(ids);
+    return async id=>{
+      const i=Number(id.slice(5));
+      return {record_ref:"openproject://work_packages/"+i, delivery_ref:"openproject://work_packages/"+i,
+        handoff:{state:i===104?"pending":"not-requested"},route:null};
+    };
+  };
+  s.restart();
+  await s.read();
+  assert.deepEqual(batches.splice(0).map(batch=>batch.length),[50,50,4]);
+  assert.equal((await s.read({q:"openproject://work_packages/1"})).total,1);
+  s.targets[50].title="New title";
+  s.targets[50].recordVersion++;
+  s.version++;
+  s.now+=200_000;
+  assert.equal((await s.read({q:"#51"})).rows[0].title,"New title");
+  assert.deepEqual(batches.splice(0),[["idea-51"],["idea-104"]]);
+  s.targets.shift();
+  s.version++;
+  assert.equal((await s.read({q:"#1"})).total,0);
+  assert.deepEqual(batches.splice(0),[["idea-104"]]);
+  s.now+=100_001;
+  await s.read();
+  assert.equal(batches.splice(0).flat().length,103);
+  sourceVersion++;
+  await s.read();
+  assert.equal(batches.splice(0).flat().length,103);
+  await s.read({},"another-operator");
+  assert.equal(batches.splice(0).flat().length,103);
 });

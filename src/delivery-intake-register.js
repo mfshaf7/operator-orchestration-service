@@ -53,7 +53,7 @@ function indexRows(snapshot) {
     if (ids.has(row.delivery_id) || (row.source_id && sources.has(row.source_id))) throw unavailable();
     ids.set(row.delivery_id, row);
     if (row.source_id) sources.add(row.source_id);
-    texts.set(row, [row.title,row.source_id,row.source_ref,row.receipt_ref,row.delivery_id,row.owner,row.source_kind]
+    texts.set(row, [row.title,row.source_id,row.source_ref,row.linked_proposal_ref,row.receipt_ref,row.delivery_id,row.owner,row.source_kind]
       .filter(Boolean).join("\n").toLowerCase());
     for (const name of new Set(["all", row.owner].filter(Boolean))) {
       for (const origin of ["all", row.source_kind]) {
@@ -67,13 +67,17 @@ function indexRows(snapshot) {
   return { snapshot, ids, page({ selection, limit, cursor }) {
     const { query, owner, status, origin } = selection;
     const group = owners.get(owner)?.get(origin);
+    const exactSource = /^openproject:\/\/work_packages\/[1-9]\d*$/.test(query) ||
+      /^record:\/\/prototypes\/[a-z0-9][a-z0-9._-]*$/.test(query);
     const exact = /^(?:delivery-|epic\s+#?|#)([1-9]\d*)$/.exec(query);
     let selected = group?.[status] ?? [];
     let consumed = group?.consumed.length ?? 0, unverified = group?.unverified.length ?? 0;
     if (query) {
       const row = exact && ids.get("delivery-" + exact[1]);
       const matches = exact ? row && (origin === "all" || row.source_kind === origin) && (owner === "all" || row.owner === owner) ? [row] : []
-        : (group?.all ?? []).filter(item => texts.get(item).includes(query));
+        : (group?.all ?? []).filter(item => exactSource
+          ? item.source_ref === query || item.linked_proposal_ref === query
+          : texts.get(item).includes(query));
       consumed = matches.reduce((n, item) => n + Number(item.status === "consumed"), 0);
       unverified = matches.length - consumed;
       selected = status === "all" ? matches : matches.filter(item => item.status === status);
@@ -88,21 +92,30 @@ function indexRows(snapshot) {
   } };
 }
 
-export function createIntakeRegister({ root, namespace, probe, prototype, proposals, verify, clock }) {
+export function createIntakeRegister({ root, namespace, probe, prototype, proposals, verify, clock, onInvalidate }) {
   const readers = new Map();
   let epoch = 0;
   function discard(key) {
     try { rmSync(path.join(root, key + ".json"), { force: true }); }
     catch { /* Stamps and expiry still apply on restart. */ }
   }
-  function invalidate() {
+  function invalidate(denied = false) {
     epoch++;
+    onInvalidate?.(denied);
     // Invalidate only our own snapshots. A filesystem error must never change
     // an acknowledged handoff into an apparent write failure.
     if (root) for (const key of readers.keys()) discard(key);
     readers.clear();
   }
-  async function rebuild(context, stamp, key, initial) {
+  async function rebuild(context, stamp, key, initial, slot) {
+    // A Delivery change still requires enumeration (including removals).
+    // For an unchanged Proposal project, retain only positively matched
+    // summaries in memory. A rebuild must never extend their original expiry.
+    const now = clock().getTime();
+    const previousProofs = slot.proofs;
+    const reuse = previousProofs && now >= previousProofs.checked && now - previousProofs.checked < MAX_AGE &&
+      stamp.proposals && digest(stamp.proposals) === digest(slot.index.snapshot.stamp.proposals);
+    const proofs = { checked:reuse ? previousProofs.checked : now, rows:new Map() };
     const rows = [];
     let previous = 0;
     for (let number = 1; ; number++) {
@@ -118,11 +131,22 @@ export function createIntakeRegister({ root, namespace, probe, prototype, propos
       }
       // Resolve backlinks as one project- and type-scoped batch. Never retain
       // complete idea records past this owner page or send them to the register.
-      const ids = page.targets.map(target => target.originIdeaRef).filter(id => /^idea-[1-9]\d*$/.test(id));
+      const cached = new Map(), identities = new Map(), ids = [];
+      for (const target of page.targets) {
+        if (!/^idea-[1-9]\d*$/.test(target.originIdeaRef)) continue;
+        if (Number.isSafeInteger(target.recordVersion) && target.recordVersion >= 0) {
+          const key = digest([target.recordId,target.recordVersion,target.originIdeaRef,target.title,target.ownerRepo,target.description]);
+          identities.set(target,key);
+          const prior = reuse && previousProofs.rows.get(key);
+          if (prior) { cached.set(target,prior); proofs.rows.set(key,prior); continue; }
+        }
+        ids.push(target.originIdeaRef);
+      }
       const readProposal = ids.length ? await proposals?.intakePageReader?.(ids) : null;
       for (let start = 0; start < page.targets.length; start += 3) {
         if (epoch !== initial) throw changed();
         const batch = await Promise.all(page.targets.slice(start, start + 3).map(async target => {
+          if (cached.has(target)) return cached.get(target);
           let marker;
           try { marker = decodePrototypeDeliveryTargetMarker(target.description); }
           catch (error) {
@@ -135,7 +159,12 @@ export function createIntakeRegister({ root, namespace, probe, prototype, propos
           try {
             const result = await verify(target, context.callerId, context.correlationId,
               marker ? null : { target, source_kind: kind }, readProposal);
-            return summary(target, kind, result.data);
+            const row = summary(target, kind, result.data);
+            if (result.linked_proposal_ref) row.linked_proposal_ref = result.linked_proposal_ref;
+            if (!marker && identities.has(target) && (row.receipt_ref || row.linked_proposal_ref)) {
+              proofs.rows.set(identities.get(target),row);
+            }
+            return row;
           } catch (error) {
             if (!marker && error.statusCode === 404) return summary(target, kind, null);
             throw error;
@@ -146,7 +175,8 @@ export function createIntakeRegister({ root, namespace, probe, prototype, propos
       if (!page.page.has_more) break;
     }
     if (digest(await probe()) !== digest(stamp) || epoch !== initial) throw changed();
-    const at = clock().toISOString();
+    slot.proofs = proofs;
+    const at = new Date(proofs.checked).toISOString();
     return { key, stamp, at, revision: digest([key, stamp, rows]), rows };
   }
 
@@ -182,7 +212,7 @@ export function createIntakeRegister({ root, namespace, probe, prototype, propos
         if (fresh(snapshot) && checksum === digest(snapshot)) return indexRows(snapshot);
       } catch { /* Absent, damaged or incompatible derived data is a cache miss. */ }
     }
-    const snapshot = await rebuild(context, stamp, key, initial);
+    const snapshot = await rebuild(context, stamp, key, initial, slot);
     if (epoch !== initial) throw changed();
     const index = indexRows(snapshot);
     if (file) {
@@ -192,14 +222,14 @@ export function createIntakeRegister({ root, namespace, probe, prototype, propos
     return index;
   }
 
-  const callerKey = callerId => digest(["intake-v1", namespace, callerId]);
+  const callerKey = callerId => digest(["intake-v2", namespace, callerId]);
   // A journal change may leave the work package's updatedAt untouched.
   // Let an exact observation correct a contradictory register immediately.
-  function observeExact({ callerId, deliveryId }, source, missing = false) {
+  function observeExact({ callerId, deliveryId }, source, missing = false, linkedProposalRef) {
     const index = readers.get(callerKey(callerId))?.index;
     if (!index) return;
     const row = index.ids.get(deliveryId);
-    if ((missing && row) || (row?.receipt_ref ?? null) !== (source?.receipt_ref ?? null) ||
+    if ((missing && row) || row?.linked_proposal_ref !== linkedProposalRef || (row?.receipt_ref ?? null) !== (source?.receipt_ref ?? null) ||
         source && (row?.source_id !== source.source_id || row?.source_ref !== source.source_ref ||
           row?.title !== source.title || row?.owner !== source.owner_repo || row?.source_kind !== source.source_kind)) invalidate();
   }
@@ -218,7 +248,10 @@ export function createIntakeRegister({ root, namespace, probe, prototype, propos
           readers.delete(key);
           if (root) discard(key);
         }
-        if ([401,403].includes(error.statusCode)) throw new HttpError(error.statusCode, "intake_denied", "Intake access denied.");
+        if ([401,403].includes(error.statusCode)) {
+          invalidate(true);
+          throw new HttpError(error.statusCode, "intake_denied", "Intake access denied.");
+        }
         if (error instanceof HttpError && error.statusCode === 409) throw error;
         throw unavailable();
       }).finally(() => { slot.pending = null; });

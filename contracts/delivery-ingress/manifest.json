@@ -34,6 +34,8 @@
     "wgcf_allow_required_before_target_mutation": true,
     "trusted_target_activity_required": true,
     "target_owned_receipt_required": true,
+    "explicit_delivery_acceptance_required": true,
+    "submission_creates_target": false,
     "direct_source_write_to_delivery_allowed": false
   }
 }

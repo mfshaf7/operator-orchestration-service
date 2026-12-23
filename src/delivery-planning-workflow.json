@@ -88,8 +88,8 @@
     {
       "id": "consume",
       "order": 1,
-      "display_name": "Consume",
-      "objective": "Create one top-level Epic shell from accepted work without pre-expanding the execution tree.",
+      "display_name": "Review Delivery Intake",
+      "objective": "Review incoming work. Only explicit acceptance creates or links an Epic for Work Design.",
       "allowed_new_types": [
         "Epic"
       ],
@@ -108,7 +108,8 @@
         "The roadmap projects the initiative into the uncommitted PI bucket when Target PI is blank."
       ],
       "primary_surfaces": [
-        "POST /v1/ideas/{idea_id}/consume",
+        "POST /v1/delivery-intake/requests",
+        "POST /v1/delivery-intake/decisions",
         "platform-engineering/products/openproject/runbooks/plan-delivery-art.md"
       ],
       "verification_commands": [
@@ -392,15 +393,15 @@
     {
       "id": "consume-top-level-shell-only",
       "control_type": "machine",
-      "rule": "Consume creates one Epic shell only; top-level execution trees are not created during idea handoff.",
+      "rule": "Delivery acceptance creates or links one Epic. Submission leaves work pending.",
       "enforcement_surfaces": [
-        "POST /v1/ideas/{idea_id}/consume"
+        "POST /v1/delivery-intake/decisions"
       ]
     },
     {
       "id": "consume-must-use-proposal-handoff",
       "control_type": "machine",
-      "rule": "Top-level delivery initiatives must be created through proposal consume, not through the generic work-item create surface.",
+      "rule": "Top-level handoffs require explicit Delivery Intake acceptance. Generic work-item creation cannot bypass this decision.",
       "enforcement_surfaces": [
         "POST /v1/delivery-work-items"
       ]

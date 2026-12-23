@@ -16,7 +16,7 @@ surface is treated as ready.
 
 The broker continues to treat `Workspace Proposals` as the proposal plane.
 
-Once a proposal is accepted, the next delivery workflow should:
+Once Delivery explicitly accepts the submitted idea in Intake, the workflow should:
 
 - create a linked delivery record in the ART project
 - preserve the source proposal as the proposal-of-record
@@ -45,8 +45,7 @@ Recommended but not mandatory metadata for first consumption:
 
 ## Consumption Result
 
-The consume step should create one top-level delivery initiative in the ART
-project.
+Acceptance creates or reuses one top-level delivery initiative in the ART project.
 
 Recommended target type:
 
@@ -102,67 +101,13 @@ Expected behavior:
 
 ## Operator Surface
 
-Phase 1 recommendation:
-
-- no Telegram command
-- no public chat surface
-- explicit operator or broker-controlled internal action only
-
-The first implementation may start as a manual or internal-only flow before any
-operator-facing command surface is admitted.
-
-## Implemented Endpoint
-
-The broker seam is:
-
-- `POST /v1/ideas/{idea_id}/consume`
-
-Current high-level behavior:
-
-- validate the source proposal is `accepted`
-- reuse an existing delivery record when one already exists for the same source
-  idea
-- otherwise create the linked delivery record in the ART project as one
-  top-level `Epic` shell
-- write the source and target backlinks with durable human-readable refs
-- emit attributable audit events
-- do not auto-create PI objectives, stories, or tasks during consume
-
-Optional request field:
-
-- `input.target_pi`
-  - use this only when the initiative is already deliberately PI-committed at
-    consume time; otherwise leave it blank and commit PI later through the ART
-    planning workflow
-  - omitted, `null`, or a blank string all mean intentionally uncommitted
-- `input.owner_repo`
-  - use this when the top-level epic owner is already known at consume time so
-    the initiative shell lands with the same machine-readable ownership surface
-    that child work items already require
-
-Current response shape:
-
-`owner_repo` echoes the durable owner metadata confirmed on the created delivery
-record when supplied. `target_pi` returns `null` for an intentionally
-uncommitted top-level Epic shell.
-
-```json
-{
-  "idea_id": "idea-123",
-  "record_ref": "openproject://work_packages/123",
-  "record_system": "openproject",
-  "status": "accepted",
-  "delivery_created": true,
-  "delivery_ref": "openproject://work_packages/456",
-  "delivery_record_ref": "openproject://work_packages/456",
-  "delivery_record_system": "openproject",
-  "delivery_status": "new",
-  "delivery_pm2_phase": "Initiating",
-  "owner_repo": "operator-orchestration-service",
-  "target_pi": null,
-  "workflow_id": "accepted-idea-delivery-consume"
-}
-```
+Use [Delivery Intake](../operations/delivery-workflow-operator-surface.md#review-incoming-work-in-delivery-intake).
+For an older accepted idea without a routed handoff, the bound operator may
+submit `POST /v1/ideas/{idea_id}/consume`. This returns a request (202).
+An omitted, null or blank `input.target_pi` leaves work uncommitted. A supplied
+`input.owner_repo` must pass readiness. A routed Proposal must use its normal
+prepared handoff. Only explicit acceptance may create or link an Epic. Recheck
+the source and target backlinks before reporting a completed transfer.
 
 ## Deferred In v1
 

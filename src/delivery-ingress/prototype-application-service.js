@@ -86,7 +86,7 @@ export function createPrototypeDeliveryApplicationService({
 }) {
   const runExclusive = createKeyedExecutor();
 
-  async function apply({ callerId, correlationId, request }) {
+  function validate({callerId, request}) {
     assertPrototypeDeliveryApplicationRequest(request);
     assertPacketIdentity(request.packet);
     if (request.operator_decision.operator_id !== callerId) {
@@ -96,7 +96,28 @@ export function createPrototypeDeliveryApplicationService({
         "Prototype Delivery application operator must match the authenticated caller.",
       );
     }
-    const applicationId = prototypeDeliveryApplicationId(request.packet);
+    return prototypeDeliveryApplicationId(request.packet);
+  }
+
+  async function describeHandoff(input) {
+    const applicationId = validate(input);
+    const {packet} = input.request;
+    if (await adapter.inspect(applicationId)) {
+      throw new HttpError(409,"prototype_delivery_existing","This packet already has a Delivery target. Check its history.");
+    }
+    assertReadinessAllowed(await readinessClient.issue({packet}));
+    const {source,work,custody} = packet.content;
+    const summary=[work.objective,
+      work.included_scope?.length && "Includes " + work.included_scope.join(" · "),
+      work.excluded_scope?.length && "Excludes " + work.excluded_scope.join(" · "),
+      work.remaining_work?.length && "Remaining work · " + work.remaining_work.join(" · "),
+    ].filter(Boolean).join("\n");
+    return {sourceId:source.prototype_id,version:source.record_version,title:work.title,summary,
+      owner:custody.repository_mode==="not-required"?null:custody.owner};
+  }
+
+  async function apply({ callerId, correlationId, request, beforeApply }) {
+    const applicationId = validate({callerId,request});
 
     return runExclusive(applicationId, async () => {
       const existing = await adapter.inspect(applicationId);
@@ -105,6 +126,7 @@ export function createPrototypeDeliveryApplicationService({
           event: existing.appliedEvent.event,
           request,
         });
+        beforeApply?.();
         return prototypeDeliveryResultFromEvent({
           activityId: existing.appliedEvent.activityId,
           event: existing.appliedEvent.event,
@@ -140,6 +162,7 @@ export function createPrototypeDeliveryApplicationService({
         operatorDecision: request.operator_decision,
         readiness,
       });
+      beforeApply?.();
       const applied = await deliveryIngressService.apply({
         envelope,
         sourceContext: {
@@ -241,7 +264,7 @@ export function createPrototypeDeliveryApplicationService({
       }) : null };
   }
 
-  return { apply, get, readAcceptedReceipt, readTarget,
+  return { describeHandoff, apply, get, readAcceptedReceipt, readTarget,
     listTargetPage: options => adapter.listTargetPage(options),
     listTargets: () => adapter.listTargets() };
 

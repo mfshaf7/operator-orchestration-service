@@ -40,7 +40,7 @@ async function request(app, { body, method, url }) {
   };
 }
 
-test("Prototype Delivery application API authenticates create and read routes", async () => {
+test("Prototype Delivery application API rejects unbound writes and allows authorized reads", async () => {
   const calls = [];
   const service = {
     async apply(input) {
@@ -74,8 +74,9 @@ test("Prototype Delivery application API authenticates create and read routes", 
       encodeURIComponent("prototype-delivery-application:abc"),
   });
 
-  assert.equal(created.statusCode, 201);
+  assert.equal(created.statusCode, 403);
   assert.equal(read.statusCode, 200);
   assert.equal(calls[0].callerId, "codex-local");
-  assert.equal(calls[1].applicationId, "prototype-delivery-application:abc");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].applicationId, "prototype-delivery-application:abc");
 });

@@ -175,4 +175,6 @@ test("Delivery ingress manifest keeps Proposal compatible and activates governed
     true,
   );
   assert.equal(manifest.invariants.one_target_per_ingress, true);
+  assert.equal(manifest.invariants.explicit_delivery_acceptance_required, true);
+  assert.equal(manifest.invariants.submission_creates_target, false);
 });
