@@ -26,11 +26,11 @@ formats; neither source writes Delivery directly.
 
 ## Source Classes
 
-`proposal` is live through the existing authenticated Proposal handoff route.
-Its external request, response, receipt reference, replay behavior, and
-OpenProject mutation order remain unchanged. The Proposal workflow now adapts
-its accepted packet into the neutral envelope before invoking the canonical
-target adapter.
+Proposal and Prototype submit a versioned request through
+`POST /v1/delivery-intake/requests`. OOS records the request without applying
+the target. A separate `POST /v1/delivery-intake/decisions` with action
+`accept` authorizes the target application. A decline or a sender withdrawal
+closes only that request. Original packets and existing Epics remain intact.
 
 `prototype` is live through the authenticated Prototype Delivery application
 routes. Its envelope requires a baseline-approved source version, packet
@@ -65,11 +65,11 @@ records and packets. WGCF owns Prototype ingress readiness and has no target
 mutation authority. The Console remains an invoking and projection client; it
 does not gain canonical write authority.
 
-OOS does not introduce a separate application database. Durable execution
-state remains platform-owned, readiness remains in the WGCF ledger, and target
-application evidence remains an immutable OOS-authored OpenProject activity.
-Process-local serialization protects the admitted single-writer dev-integration
-topology; durable replay always derives from backend evidence.
+The private work volume stores requests and decisions. OpenProject remains
+authoritative for Epics and target evidence, WGCF for readiness. Source locks
+and a unique open request serialize decisions within the installation. The
+original application identity protects a retry after interruption. This
+design assumes a single writable installation with local locking semantics.
 
 ## Fail-Closed Boundary
 
@@ -82,21 +82,7 @@ markers, duplicate trusted events, and invalid receipt custody.
 
 ## Operator Surface
 
-Proposal operators continue to use
-`POST /v1/proposals/{proposal_id}/handoff/apply`. Prototype operators use:
-
-- `POST /v1/delivery-ingress/prototype/applications`
-- `GET /v1/delivery-ingress/prototype/applications/{application_id}`
-
-The POST body carries the exact Prototype packet and an explicit operator apply
-decision. The authenticated caller must match the decision operator. The GET
-route reconstructs its projection from trusted OpenProject evidence and does
-not mutate state. See the
-[Prototype Delivery operator surface](../operations/prototype-delivery-application.md).
-
-## Rollback
-
-Disable the Prototype routes and adapter together while retaining source-owned
-packets and WGCF readiness evidence. Existing Delivery Epics and immutable
-application activities remain auditable. The Proposal-specific public contract
-remains the compatibility boundary and needs no client migration.
+[Delivery Intake](../operations/delivery-workflow-operator-surface.md#review-incoming-work-in-delivery-intake)
+describes the supported actions, submission compatibility routes, recovery and
+rollback. Previous POST clients must consume a 202 request response and wait for
+the decision. GET on a Prototype application continues to read the actual receipt.

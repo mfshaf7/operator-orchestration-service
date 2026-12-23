@@ -1,3 +1,5 @@
+import { createIntakeReview } from "./delivery-ingress/intake-review.js";
+import { intakeRoutes } from "./delivery-ingress/intake-routes.js";
 import {journalReceipts} from "./proposal-workflow/overview.js";
 import { summarizePrototypeOverview } from "./prototype-landing/overview.js";
 import { createDeliveryHistoryReader } from "./delivery-history-reader.js";
@@ -949,10 +951,29 @@ async function handleIdeaDecision({
   sendJson(response, 200, record);
 }
 
+function intakeIdentity(request,config,caller,mutate=true) {
+  assertCallerIdentityBound(caller,"Delivery Intake");
+  if (mutate) assertDeliveryMutationAuthority(caller);
+  const actor = config.deliveryArt?.workSession?.callerOperatorBindings?.[caller.id];
+  const fromConsole = caller.id === "governance-operations-console";
+  if (!actor || (fromConsole ? (request.headers["x-console-principal-ref"]!==actor ||
+      !(Date.parse(request.headers["x-console-session-expires-at"]) > Date.now())) :
+      request.headers["x-oos-operator-id"]!==actor)) {
+    throw new HttpError(403,"intake_operator_required","Delivery Intake requires a verified operator.");
+  }
+  return {actor,callerId:caller.id,correlationId:createCorrelationId(request)};
+}
+
+async function submitIntake(request,response,config,intake,caller,route,input) {
+  const identity = intakeIdentity(request,config,caller);
+  const result = await intake.submit(route,{...input,callerId:caller.id},identity,request.headers["x-intake-previous"] ?? null);
+  sendJson(response,202,result,{cacheControl:"no-store"});
+}
+
 async function handleIdeaConsume({
   config,
   ideaId,
-  ideaService,
+  intake,
   request,
   response,
 }) {
@@ -998,26 +1019,11 @@ async function handleIdeaConsume({
           return body.input.owner_repo.trim();
         })();
 
-  const record = await ideaService.consumeIdea({
-    callerId: caller.id,
-    correlationId: createCorrelationId(request),
-    ideaId,
-    operator: {
-      handle:
-        typeof body.operator.handle === "string"
-          ? body.operator.handle.trim()
-          : "",
-      id: body.operator.id.trim(),
-    },
-    ownerRepo,
-    targetPi,
-  });
-
-  if (!record) {
-    throw new HttpError(404, "idea_not_found", "Idea record not found.");
-  }
-
-  sendJson(response, 200, record);
+  const identity = intakeIdentity(request,config,caller);
+  if(body.operator.id!==identity.actor) throw new HttpError(403,"intake_operator_required","Use the bound operator.");
+  if (targetPi && targetPi.length>128) throw new HttpError(400,"intake_invalid","Target PI is too long.");
+  await submitIntake(request,response,config,intake,caller,"idea",{ideaId,
+    operator:{id:identity.actor},ownerRepo,targetPi});
 }
 
 async function handleIdeaCloseout({
@@ -1522,10 +1528,9 @@ async function handleProposalRepositoryResolution({ config, proposalId, proposal
 }
 
 async function handleProposalHandoffApplication({
-  invalidateIntake,
+  intake,
   config,
   proposalId,
-  proposalWorkflowService,
   request,
   response,
 }) {
@@ -1534,18 +1539,7 @@ async function handleProposalHandoffApplication({
   const application = await readJsonBody(request, {
     maxBytes: MAX_PROPOSAL_COMMAND_BODY_BYTES,
   });
-  let result;
-  try {
-    result = await proposalWorkflowService.applyHandoff({
-      application,
-      callerId: caller.id,
-      correlationId: createCorrelationId(request),
-      proposalId,
-    });
-  } finally {
-    invalidateIntake();
-  }
-  sendJson(response, result.replayed ? 200 : 201, result);
+  await submitIntake(request,response,config,intake,caller,"proposal",{proposalId,application});
 }
 
 async function handleProposalEvent({
@@ -1601,9 +1595,8 @@ function proposalRecordRef(proposalId) {
 }
 
 async function handlePrototypeDeliveryApplicationCreate({
-  invalidateIntake,
+  intake,
   config,
-  prototypeDeliveryApplicationService,
   request,
   response,
 }) {
@@ -1612,17 +1605,7 @@ async function handlePrototypeDeliveryApplicationCreate({
     canonical: true,
     maxBytes: MAX_PROTOTYPE_DELIVERY_APPLICATION_BODY_BYTES,
   });
-  let result;
-  try {
-    result = await prototypeDeliveryApplicationService.apply({
-      callerId: caller.id,
-      correlationId: createCorrelationId(request),
-      request: applicationRequest,
-    });
-  } finally {
-    invalidateIntake();
-  }
-  sendJson(response, result.resolution === "created" ? 201 : 200, result);
+  await submitIntake(request,response,config,intake,caller,"prototype",{request:applicationRequest});
 }
 
 async function handlePrototypeDeliveryApplicationGet({
@@ -6117,6 +6100,7 @@ async function handlePlatformOperation({
 export function createApp({
   membershipService = null,
   intakeRoot = null,
+  intakeReviewRoot = null,
   savedWorkService = null,
   agentConsoleService = null,
   audit = null,
@@ -6152,6 +6136,8 @@ export function createApp({
   workDesignService = null,
   workflowActivityService = null,
 }) {
+  const intake = createIntakeReview({root:intakeReviewRoot,audit,
+    routes:intakeRoutes({ideaService,prototypeDeliveryApplicationService,proposalWorkflowService})});
   const deliveryHistoryReader = createDeliveryHistoryReader({
     openProjectClient,
     intakeOptions: { root: intakeRoot, namespace: config.openProject, probe: openProjectClient?.probeIntakeSources },
@@ -7963,7 +7949,7 @@ export function createApp({
       ) {
         await handleProposalHandoffApplication({
           config,
-          invalidateIntake: deliveryHistoryReader.invalidateIntake,
+          intake,
           proposalId: decodeURIComponent(url.pathname.split("/")[3]),
           proposalWorkflowService,
           request,
@@ -8008,7 +7994,7 @@ export function createApp({
       ) {
         await handlePrototypeDeliveryApplicationCreate({
           config,
-          invalidateIntake: deliveryHistoryReader.invalidateIntake,
+          intake,
           prototypeDeliveryApplicationService,
           request,
           response,
@@ -8110,7 +8096,7 @@ export function createApp({
         /^\/v1\/ideas\/[^/]+\/consume$/.test(url.pathname)
       ) {
         await handleIdeaConsume({
-          config,
+          intake, config,
           ideaId: url.pathname.split("/")[3],
           ideaService,
           request,
@@ -8160,6 +8146,42 @@ export function createApp({
           sourceRef: sourceReadViewRef(url, Object.fromEntries(url.searchParams)),
           sourceRevision: sourceRevisionDigest(result), sourceTimestamp: result.projected_at,
         }));
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/v1/delivery-intake/requests") {
+        const caller = authenticateCaller(request,config);
+        const identity = intakeIdentity(request,config,caller,false);
+        const result = await intake.list(url.searchParams,identity);
+        sendSourceProjection(response,request,result,()=>({
+          recordRef:"oos://delivery-intake/requests", sourceOwner:"operator-orchestration-service",
+          sourceRef:sourceReadViewRef(url,Object.fromEntries(url.searchParams)),
+          sourceRevision:sourceRevisionDigest(result),sourceTimestamp:new Date().toISOString(),
+        }));
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/v1/delivery-intake/requests") {
+        const caller = authenticateCaller(request,config);
+        const body = await readJsonBody(request,{canonical:true,maxBytes:MAX_PROTOTYPE_DELIVERY_APPLICATION_BODY_BYTES+1024});
+        if (!body?.application || Object.keys(body).some(key=>!["kind","application"].includes(key))) throw new HttpError(400,"intake_invalid","Choose a prepared handoff.");
+        if (body?.kind==="proposal") {
+          assertProposalWorkflowConfigured(config);
+          await submitIntake(request,response,config,intake,caller,"proposal",
+            {application:body.application,proposalId:body.application?.proposal_id});
+        } else if (body?.kind==="prototype") {
+          await submitIntake(request,response,config,intake,caller,"prototype",{request:body.application});
+        } else throw new HttpError(400,"intake_invalid","Choose a Proposal or Prototype.");
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/v1/delivery-intake/decisions") {
+        const caller = authenticateCaller(request,config);
+        const identity = intakeIdentity(request,config,caller);
+        const command = await readJsonBody(request,{canonical:true,maxBytes:4096});
+        try {
+          sendJson(response,200,await intake.decide(command,identity),{cacheControl:"no-store"});
+        } finally {
+          if (command?.action==="accept") deliveryHistoryReader.invalidateIntake();
+        }
         return;
       }
 

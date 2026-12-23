@@ -372,3 +372,53 @@ test("Prototype Delivery application GET returns a backend-derived read projecti
     (error) => error.code === "prototype_delivery_receipt_not_found",
   );
 });
+
+test("Prototype submission validates the exact approved packet without a target, then refreshes readiness at acceptance",async()=>{
+  const {service,state}=createHarness();
+  const input={request:applicationRequest(),callerId:"codex-local"};
+  const description=await service.describeHandoff(input);
+  assert.equal(description.sourceId,"sample-prototype");
+  assert.equal(state.issueCalls,1);
+  assert.equal(state.ingressCalls,0);
+  assert.equal(state.target,null);
+  let accepts=0;
+  const result=await service.apply({...input,beforeApply(){assert.equal(state.issueCalls,2);accepts++}});
+  assert.equal(accepts,1);
+  assert.equal(result.target.record_ref,"openproject://work_packages/901");
+  await assert.rejects(service.describeHandoff(input),{code:"prototype_delivery_existing"});
+});
+
+test("Intake preserves the declined prototype and applies its resubmission only once", async (t) => {
+  const { createIntakeReview } = await import("../src/delivery-ingress/intake-review.js");
+  const { intakeRoutes } = await import("../src/delivery-ingress/intake-routes.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { service, state } = createHarness();
+  const input = { callerId: "codex-local", request: applicationRequest() };
+  const routes = intakeRoutes({ prototypeDeliveryApplicationService: service });
+  const writes = () => state.ingressCalls;
+  const root = mkdtempSync(tmpdir() + "/intake-prototype-");
+  const queue = createIntakeReview({ root, routes });
+  t.after(() => {
+    queue.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const sender = { callerId: input.callerId, actor: "operator:sender", correlationId: "submit" };
+  const reviewer = { ...sender, actor: "operator:reviewer", correlationId: "review" };
+  const first = await queue.submit("prototype", input, sender);
+  const reason = "Deferred until the next quarter";
+  await queue.decide({ id: first.id, action: "decline", reason }, reviewer);
+  const next = await queue.submit("prototype", input, sender, first.id);
+  assert.notEqual(first.id, next.id);
+  assert.equal(writes(), 0);
+  const command = { id: next.id, action: "accept" };
+  const result = await queue.decide(command, reviewer);
+  assert.equal(result.target_ref, "openproject://work_packages/901");
+  assert.ok(result.receipt_ref);
+  assert.equal(result.sender, sender.actor);
+  assert.equal(result.reviewer, reviewer.actor);
+  assert.deepEqual(await queue.decide(command, reviewer), result);
+  assert.equal(writes(), 1);
+  const decisions = await queue.list(new URLSearchParams("view=decided"), reviewer);
+  assert.equal(decisions.rows.find((row) => row.id === first.id).reason, reason);
+});

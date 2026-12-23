@@ -18,26 +18,19 @@ durable target receipt that the Prototype owner can consume.
 - The authenticated caller matches `operator_decision.operator_id`.
 - WGCF and OpenProject configuration are available to OOS.
 
-## Apply
+## Request and accept
 
-Submit the exact packet and explicit operator decision:
+Choose **Send to Delivery Intake** for the exact approved packet. The
+compatibility route `POST /v1/delivery-ingress/prototype/applications`
+returns the request (202). The source decision authorizes submission.
+The baseline stays in Studio until the target receipt exists.
 
-```text
-POST /v1/delivery-ingress/prototype/applications
-```
+Use [Delivery Intake](delivery-workflow-operator-surface.md#review-incoming-work-in-delivery-intake)
+for the separate decision. On acceptance OOS validates the exact identity,
+checks existing markers, verifies WGCF permission and creates or reuses one
+Epic. A trusted application event records the receipt. An interrupted write
+must resume using the original packet and matching target evidence.
 
-OOS performs this order:
-
-1. validate the request, packet digest, and deterministic packet identity
-2. detect an existing target event or incomplete target application
-3. issue or read the exact WGCF readiness receipt
-4. stop without OpenProject mutation when WGCF denies application
-5. create or reuse one top-level Delivery Epic
-6. record one immutable OOS-authored application event on that Epic
-7. return the target ref and durable activity receipt
-
-`201` means a new Delivery Epic was created. `200` means the exact application
-was replayed or an incomplete application was safely repaired.
 The target version is OpenProject's native lock version. A newly created Epic
 can start at version `0`, which is retained in the event and returned receipt.
 

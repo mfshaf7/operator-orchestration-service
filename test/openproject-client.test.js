@@ -2559,6 +2559,21 @@ test("consumeAcceptedIdea reuses linked delivery refs with current delivery meta
   assert.equal(result.deliveryRecord.recordRef, "openproject://work_packages/77");
   assert.equal(result.deliveryRecord.ownerRepo, "operator-orchestration-service");
   assert.equal(result.deliveryRecord.targetPi, "PI-2026-03");
+
+  const replay = await client.consumeAcceptedIdea({ currentRecord, recordId: 41 });
+  assert.equal(replay.deliveryCreated, false);
+  assert.equal(replay.sourceUpdated, false);
+  assert.equal(replay.deliveryRecord.recordRef, result.deliveryRecord.recordRef);
+  assert.deepEqual(
+    calls.map(({ options, url }) => [options.method, new URL(url).pathname]),
+    [
+      ["GET", "/api/v3/work_packages/77"],
+      ["POST", "/api/v3/work_packages/77/form"],
+      ["GET", "/api/v3/work_packages/77"],
+      ["POST", "/api/v3/work_packages/77/form"],
+    ],
+    "Retrying Intake for a linked Epic must only read it and inspect its form",
+  );
 });
 
 test("consumeAcceptedIdea recovers when the source backlink patch commits before the response socket drops", async () => {

@@ -41,10 +41,26 @@ export function createDeliveryHistoryReader({
     if (native.source_kind === "proposal") {
       if (!/^idea-[1-9]\d*$/.test(target.originIdeaRef)) return unavailable();
       const request = { callerId, correlationId, proposalId: target.originIdeaRef };
-      const projection = readProposal ? await readProposal(target.originIdeaRef) : await proposals.getProjection(request);
+      const {projection, event} = readProposal
+        ? {projection: await readProposal(target.originIdeaRef)}
+        : proposals.getIntakeEvidence ? await proposals.getIntakeEvidence(request)
+          : {projection: await proposals.getProjection(request)};
       if (!projection) return unavailable();
-      if (projection.route?.target !== "delivery" || projection.handoff.target_record_ref !== ref ||
-          projection.handoff.state !== "applied" || !projection.handoff.target_receipt_ref) {
+      const source = "openproject://work_packages/" + target.originIdeaRef.slice(5);
+      const handoff = projection.handoff;
+      if (projection.record_ref !== source || (projection.proposal_id && projection.proposal_id !== target.originIdeaRef) ||
+          (projection.delivery_ref && projection.delivery_ref !== ref) ||
+          (handoff.target_record_ref && handoff.target_record_ref !== ref)) {
+        return { ...unavailable(), reason: "conflict", detail: "The source and Delivery item disagree." };
+      }
+      // A reciprocal link proves identity only. It cannot attest a transfer.
+      if (projection.delivery_ref === ref && !projection.route && handoff.state === "not-requested" &&
+          !handoff.packet_ref && !handoff.target_record_ref && !handoff.target_receipt_ref) {
+        return { ...unavailable(), reason: "link-only", linked_proposal_ref: source,
+          detail: "Both records link to each other. No applied handoff receipt is recorded." };
+      }
+      if (projection.route?.target !== "delivery" || handoff.target_record_ref !== ref ||
+          handoff.state !== "applied" || !handoff.target_receipt_ref || !handoff.packet_ref) {
         return { state: "unavailable", detail: "Proposal backlink exists, but its exact applied handoff receipt is not available.", data: null };
       }
       const custody = projection.route.source_custody;
@@ -57,8 +73,8 @@ export function createDeliveryHistoryReader({
         delivery_id: `delivery-${target.recordId}`, target_ref: ref, title: target.title,
         owner_repo: custody.owner, state: "consumed", custody,
         receipt_ref: projection.handoff.target_receipt_ref, receipt_digest: null,
-        // Current Proposal update time is not the historical consume time.
-        recorded_at: null, actor: null, evidence_refs: [projection.handoff.packet_ref, projection.handoff.target_receipt_ref],
+        // Only the original matching event can supply these two facts.
+        recorded_at: event?.occurred_at ?? null, actor: event?.actor.id ?? null, evidence_refs: [projection.handoff.packet_ref, projection.handoff.target_receipt_ref],
       } };
     }
     return { state: "not-recorded", detail: "This target has no retained Proposal or Prototype ingress binding.", data: null };
@@ -126,8 +142,12 @@ export function createDeliveryHistoryReader({
           throw new HttpError(503, "intake_unavailable", "The original receipt could not be checked.");
         }
         if (result.status === "fulfilled" && result.value.state === "current") sources.push(result.value.data);
-        else issues.push({ target_ref: target.recordRef, state: "unavailable",
-          detail: result.status === "fulfilled" ? result.value.detail : "Original owner evidence could not be verified." });
+        else {
+          const issue = result.status === "fulfilled" ? result.value : unavailable();
+          issues.push({ target_ref: target.recordRef, state: "unavailable", detail: issue.detail,
+            ...(issue.reason ? {reason: issue.reason} : {}),
+            ...(issue.linked_proposal_ref ? {linked_proposal_ref: issue.linked_proposal_ref} : {}) });
+        }
       }
     }
     return { schema_version: 1, workflow_id: "delivery-intake-sources", sources, issues,
@@ -171,8 +191,8 @@ export function createDeliveryHistoryReader({
       const result = results[index];
       if (result.status === "rejected") { sections[key] = unavailable(); continue; }
       if (key === "intake") {
-        sections[key] = result.value;
-        const entry = result.value.data;
+        const {state, detail, data: entry} = result.value;
+        sections[key] = {state, detail, data:entry};
         if (entry?.recorded_at) events.push(event(entry.source_id, "Intake consumed", entry.recorded_at, entry.actor, entry.receipt_ref, [entry.target_ref, ...entry.evidence_refs], "ok"));
         continue;
       }
@@ -200,22 +220,31 @@ export function createDeliveryHistoryReader({
       history_state: activity.state === "unavailable" || Object.values(sections).some((s) => ["unavailable","partial"].includes(s.state)) ? "partial" : "current",
       mutation_authority: "none", projected_at: clock().toISOString() };
   }
-  const register = createIntakeRegister({ ...intakeOptions, prototype, proposals, verify: intakeForTarget, clock });
+  const activity = createDeliveryActivityReader({ client: openProjectClient, proposals, verify: intakeForTarget, clock });
+  const register = createIntakeRegister({ ...intakeOptions, prototype, proposals, verify: intakeForTarget, clock,
+    onInvalidate: activity.invalidate });
+  async function readActivity(request) {
+    try { return await activity(request); }
+    catch (error) {
+      if ([401,403].includes(error.statusCode)) register.invalidate(true);
+      throw error;
+    }
+  }
   async function readIntake(request) {
     try {
       const result = await collectIntake(request);
-      if (request.deliveryId) register.observeExact(request, result.sources[0] ?? null, !result.sources.length && !result.issues.length);
+      if (request.deliveryId) register.observeExact(request, result.sources[0] ?? null,
+        !result.sources.length && !result.issues.length, result.issues[0]?.linked_proposal_ref);
       return result;
     } catch (error) {
       if ([401,403].includes(error.statusCode)) {
-        register.invalidate();
+        register.invalidate(true);
         throw new HttpError(error.statusCode, "intake_denied", "Intake access denied.");
       }
       if (request.deliveryId && error.statusCode === 404) register.observeExact(request, null, true);
       throw error;
     }
   }
-  const readActivity = createDeliveryActivityReader({ client: openProjectClient, proposals, verify: intakeForTarget, clock });
   return { readActivity, readIntake, readHistory, readRegister: register.read, invalidateIntake: register.invalidate };
 }
 

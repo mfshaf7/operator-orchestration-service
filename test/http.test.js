@@ -1,4 +1,6 @@
 import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 
@@ -297,16 +299,15 @@ test("Proposal workflow routes expose the typed service without bypassing caller
 
   assert.equal(projection.statusCode, 200);
   assert.equal(command.statusCode, 201);
-  assert.equal(handoff.statusCode, 201);
+  assert.equal(handoff.statusCode, 403);
   assert.equal(event.statusCode, 200);
   assert.equal(history.statusCode, 200);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 4);
   assert.equal(calls[0][1].callerId, "openclaw-telegram-enhanced");
   assert.equal(calls[1][1].proposalId, "idea-851");
-  assert.equal(calls[2][0], "applyHandoff");
-  assert.equal(calls[2][1].proposalId, "idea-851");
-  assert.equal(calls[3][1].eventId, "proposal-event:851:1");
-  assert.equal(calls[4][1].cursor, "cursor:2");
+  assert.ok(!calls.some(([method])=>method==="applyHandoff"));
+  assert.equal(calls[2][1].eventId, "proposal-event:851:1");
+  assert.equal(calls[3][1].cursor, "cursor:2");
 });
 
 test("Proposal projection supports additive canonical Console source negotiation", async () => {
@@ -2160,127 +2161,70 @@ test("idea evaluation endpoint records internal metadata with canonical tokens",
   assert.match(evaluationCalls[0].correlationId, /^[0-9a-f-]{36}$/);
 });
 
-test("idea consume endpoint forwards the operator context, optional target PI, and owner repo", async () => {
-  const consumeCalls = [];
-  const app = createApp({
-    config: createBaseConfig(),
-    ideaService: {
-      consumeIdea: async (input) => {
-        consumeCalls.push(input);
-        return {
-          delivery_created: true,
-          delivery_pm2_phase: "Initiating",
-          delivery_record_ref: "openproject://work_packages/77",
-          delivery_record_system: "openproject",
-          delivery_status: "new",
-          delivery_ref: "openproject://work_packages/77",
-          idea_id: input.ideaId,
-          owner_repo: input.ownerRepo,
-          record_ref: "openproject://work_packages/41",
-          record_system: "openproject",
-          source_updated: true,
-          status: "accepted",
-          target_pi: input.targetPi,
-          updated_at: "2026-04-19T14:05:00Z",
-          workflow_id: "accepted-idea-delivery-consume",
-        };
-      },
-    },
-    openProjectClient: {
-      checkProjectReachability: async () => ({
-        targetRef: "openproject://projects/workspace-proposals",
-      }),
-    },
+for (const [route, pi] of [["idea","PI-2026-02"],["idea","  "],["proposal"],["prototype"]]) {
+  test("Intake requires explicit acceptance before writing · "+route+" "+(pi?.trim() || "uncommitted"), async t=>{
+    const root=mkdtempSync(tmpdir()+"/intake-");
+    t.after(()=>rmSync(root,{recursive:true,force:true}));
+    const config=createBaseConfig(), actor="operator:workspace-owner";
+    const caller="governance-operations-console";
+    config.callerAuth.allowedIds.push(caller);
+    config.callerAuth.callerSecrets={[caller]:"private-fixture"};
+    config.deliveryArt.workSession.callerOperatorBindings[caller]=actor;
+    const calls=[];
+    const target="openproject://work_packages/77";
+    const describeHandoff=async()=>({sourceId:route==="prototype"?"sample":"idea-41",title:"Approved item",version:"v1"});
+    const app=createApp({
+      config, intakeReviewRoot:root,
+      ideaService:{describeHandoff,async consumeIdea(input){
+        input.intake.beforeApply(); calls.push(input);
+        return {delivery_ref:target};
+      }},
+      proposalWorkflowService:{describeHandoff,async applyHandoff(input){
+        input.intake.beforeApply(); calls.push(input);
+        return {receipt:{target_record_ref:target,receipt_ref:"event:41"}};
+      }},
+      prototypeDeliveryApplicationService:{describeHandoff,async apply(input){
+        input.beforeApply(); calls.push(input);
+        return {target:{record_ref:target},receipt:{receipt_ref:"event:41"}};
+      }},
+    });
+    const headers={"Content-Type":"application/json","x-oos-caller-id":caller,"x-oos-caller-secret":"private-fixture",
+      "x-console-principal-ref":actor,"x-console-session-expires-at":new Date(Date.now()+60000).toISOString()};
+    const path="/v1/delivery-intake/requests";
+    const send=route==="idea"?{url:"/v1/ideas/idea-41/consume",body:{operator:{id:actor},input:{target_pi:pi,owner_repo:"operator-orchestration-service"}}}
+      :{url:path,body:{kind:route,application:{proposal_id:"idea-41"}}};
+    const response=await executeRequest(app,{...send,method:"POST",headers});
+    assert.equal(response.statusCode,202,JSON.stringify(response.body));
+    assert.equal(response.body.status,"pending");
+    assert.equal(response.body.target_ref,null);
+    const list=await executeRequest(app,{method:"GET",url:path+"?view=pending",headers});
+    assert.equal(list.body.rows[0].id,response.body.id);
+    const deniedRead=await executeRequest(app,{method:"GET",url:path,headers:{...headers,"x-console-principal-ref":"operator:other"}});
+    assert.equal(deniedRead.statusCode,403);
+    assert.equal(deniedRead.body.rows,undefined);
+    const snapshot=await executeRequest(app,{method:"GET",url:path+"?view=counts",
+      headers:{...headers,Accept:"application/vnd.mfshaf7.console-source-projection+json; version=1"}});
+    assert.equal(snapshot.statusCode,200);
+    assert.equal(snapshot.body.binding.record_ref,"oos://delivery-intake/requests");
+    assert.deepEqual(snapshot.body.projection,{view:"counts",counts:{pending:1}});
+    const command={method:"POST",url:"/v1/delivery-intake/decisions",body:{id:response.body.id,action:"accept"}};
+    const expired=await executeRequest(app,{...command,headers:{...headers,"x-console-session-expires-at":"2001-01-01"}});
+    assert.equal(expired.statusCode,403);
+    assert.equal(calls.length,0);
+    for(let i=0;i<2;i++){
+      const accepted=await executeRequest(app,{...command,headers});
+      assert.equal(accepted.statusCode,200,JSON.stringify(accepted.body));
+      assert.equal(accepted.body.target_ref,target);
+    }
+    assert.equal(calls.length,1);
+    if(route==="idea"){
+      assert.equal(calls[0].ideaId,"idea-41");
+      assert.equal(calls[0].ownerRepo,"operator-orchestration-service");
+      assert.equal(calls[0].targetPi,pi.trim()||null);
+    }
+    assert.match(calls[0].correlationId,/^[0-9a-f-]{36}$/);
   });
-
-  const response = await executeRequest(app, {
-    body: {
-      input: {
-        owner_repo: "operator-orchestration-service",
-        target_pi: "PI-2026-02",
-      },
-      operator: {
-        handle: "mfshaf7",
-        id: "1338752889",
-      },
-    },
-    headers: {
-      "Content-Type": "application/json",
-      "x-oos-caller-id": "openclaw-telegram-enhanced",
-      "x-oos-caller-secret": "test-secret",
-    },
-    method: "POST",
-    url: "/v1/ideas/idea-41/consume",
-  });
-
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.body.workflow_id, "accepted-idea-delivery-consume");
-  assert.equal(response.body.delivery_record_ref, "openproject://work_packages/77");
-  assert.equal(response.body.owner_repo, "operator-orchestration-service");
-  assert.equal(consumeCalls[0].ideaId, "idea-41");
-  assert.equal(consumeCalls[0].ownerRepo, "operator-orchestration-service");
-  assert.equal(consumeCalls[0].targetPi, "PI-2026-02");
-  assert.match(consumeCalls[0].correlationId, /^[0-9a-f-]{36}$/);
-});
-
-test("idea consume endpoint treats intentionally blank target PI as uncommitted", async () => {
-  const consumeCalls = [];
-  const app = createApp({
-    config: createBaseConfig(),
-    ideaService: {
-      consumeIdea: async (input) => {
-        consumeCalls.push(input);
-        return {
-          delivery_created: true,
-          delivery_pm2_phase: "Initiating",
-          delivery_record_ref: "openproject://work_packages/77",
-          delivery_record_system: "openproject",
-          delivery_status: "new",
-          delivery_ref: "openproject://work_packages/77",
-          idea_id: input.ideaId,
-          owner_repo: input.ownerRepo,
-          record_ref: "openproject://work_packages/41",
-          record_system: "openproject",
-          source_updated: true,
-          status: "accepted",
-          target_pi: input.targetPi,
-          updated_at: "2026-04-19T14:05:00Z",
-          workflow_id: "accepted-idea-delivery-consume",
-        };
-      },
-    },
-    openProjectClient: {
-      checkProjectReachability: async () => ({
-        targetRef: "openproject://projects/workspace-proposals",
-      }),
-    },
-  });
-
-  const response = await executeRequest(app, {
-    body: {
-      input: {
-        owner_repo: "operator-orchestration-service",
-        target_pi: "   ",
-      },
-      operator: {
-        handle: "mfshaf7",
-        id: "1338752889",
-      },
-    },
-    headers: {
-      "Content-Type": "application/json",
-      "x-oos-caller-id": "openclaw-telegram-enhanced",
-      "x-oos-caller-secret": "test-secret",
-    },
-    method: "POST",
-    url: "/v1/ideas/idea-41/consume",
-  });
-
-  assert.equal(response.statusCode, 200);
-  assert.equal(consumeCalls[0].targetPi, null);
-  assert.equal(response.body.owner_repo, "operator-orchestration-service");
-  assert.equal(response.body.target_pi, null);
-});
+}
 
 test("idea consume endpoint fails closed when delivery config is incomplete", async () => {
   const config = createBaseConfig();

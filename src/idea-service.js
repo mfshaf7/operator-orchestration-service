@@ -137,7 +137,12 @@ async function listIdeasForDeliveryCloseout({ openProjectClient }) {
   }
 }
 
-export function createIdeaService({ openProjectClient, audit }) {
+export function createIdeaService({ openProjectClient, audit, verifyRepositoryForUse }) {
+  async function checkIntakeRepository({callerId,correlationId,ownerRepo}) {
+    if (!ownerRepo) return;
+    if (!verifyRepositoryForUse) throw new HttpError(503,"repository_unavailable","Repository checks unavailable.");
+    await verifyRepositoryForUse({callerId,correlationId,ownerRepo,target:"delivery"});
+  }
   return {
     async listWorkflows({ callerId, correlationId }) {
       audit.emit({
@@ -665,7 +670,20 @@ export function createIdeaService({ openProjectClient, audit }) {
       }
     },
 
+    async describeHandoff({ideaId,ownerRepo,targetPi,callerId,correlationId}) {
+      if (!/^idea-[1-9]\d*$/.test(ideaId)) throw new HttpError(400,"idea_invalid","Choose a valid idea.");
+      const current = await openProjectClient.getIdea(parseIdeaId(ideaId));
+      if (!current || current.ideaId !== ideaId || current.workflowState || current.deliveryRef || current.status !== "accepted" ||
+          !Number.isInteger(current.lockVersion)) {
+        throw new HttpError(409,"proposal_handoff_required","Use the prepared Proposal handoff for routed work.");
+      }
+      await checkIntakeRepository({callerId,correlationId,ownerRepo});
+      const summary = [targetPi && "Target PI · "+targetPi, current.body].filter(Boolean).join("\n");
+      return {sourceId:ideaId,version:"version-"+current.lockVersion,title:current.title,summary,owner:ownerRepo};
+    },
+
     async consumeIdea({
+      intake,
       callerId,
       correlationId,
       ideaId,
@@ -714,6 +732,12 @@ export function createIdeaService({ openProjectClient, audit }) {
         );
       }
 
+      if (intake && (current.workflowState || current.ideaId !== ideaId ||
+          (!(intake.recover && current.deliveryRef) && (current.deliveryRef || intake.version!=="version-"+current.lockVersion)))) {
+        throw new HttpError(409,"idea_changed","Check the current proposal before continuing.");
+      }
+      if (intake) await checkIntakeRepository({callerId,correlationId,ownerRepo});
+      intake?.beforeApply();
       try {
         const result = await openProjectClient.consumeAcceptedIdea({
           currentRecord: current,

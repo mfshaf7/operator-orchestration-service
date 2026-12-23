@@ -49,7 +49,7 @@ function data(){
   function read(query=recent,operatorId="operator") {
     return reader.readActivity({callerId,operatorId,query:new URLSearchParams(query)});
   }
-  return {state,read,client,proposals,items,root};
+  return {state,read,client,proposals,items,root,reader};
 }
 
 test("one activity revision supplies both views and authenticates operator actions",async()=>{
@@ -131,6 +131,77 @@ test("a warm refresh checks membership, then reads only changed journals",async(
   await read();
   assert.equal(state.reads,2);
   state.current+=301_000;
+  await read();
+  assert.equal(state.reads,3);
+});
+
+test("a reciprocal link reuses a complete read without becoming an Intake event or a verified total", async () => {
+  const {read, state, root, proposals, client} = data();
+  root.updatedAt = stamp;
+  const applied = proposals.intakePageReader;
+  let pages = 0;
+  const list = client.listDeliveryRegisterPage;
+  client.listDeliveryRegisterPage = () => { pages++; return list(); };
+  proposals.intakePageReader = async () => async () => ({
+    proposal_id: "idea-14", record_ref: "openproject://work_packages/14",
+    delivery_ref: ref, route: null, handoff: {state:"not-requested"},
+  });
+  const first = await read();
+  assert.equal(first.partial,true);
+  assert.equal(first.handoff_total,null);
+  const again = await read(history.replace("area=all","area=Intake"));
+  assert.deepEqual(again.events,[]);
+  assert.equal(again.partial,true);
+  assert.equal(state.reads,1);
+  assert.equal(pages,1);
+  assert.equal(state.probes,3);
+  state.current += 61_000;
+  await read();
+  assert.equal(pages,2);
+  assert.equal(state.reads,1);
+  state.denied = true;
+  await assert.rejects(read(), {statusCode:403});
+  state.denied = false;
+  proposals.intakePageReader=applied;
+  const recovered = await read(history.replace("area=all","area=Intake"));
+  assert.equal(recovered.events[0].evidence,"receipt:14");
+  assert.equal(recovered.handoff_total,1);
+  assert.equal(state.reads,2);
+});
+
+test("a missing source or failed verification is retried on the next activity read",async()=>{
+  const {read,state,proposals,root}=data();
+  root.updatedAt=stamp;
+  const applied=proposals.intakePageReader;
+  proposals.intakePageReader=async()=>async()=>null;
+  assert.equal((await read()).partial,true);
+  proposals.intakePageReader=async()=>{throw Object.assign(Error(),{statusCode:503});};
+  assert.equal((await read()).partial,true);
+  proposals.intakePageReader=applied;
+  assert.equal((await read()).partial,false);
+  assert.equal(state.reads,3);
+});
+
+test("a transfer invalidates Home, including an older read still in flight under the same source hints",async()=>{
+  const {reader,read,client,state,root}=data();
+  root.updatedAt=stamp;
+  const list=client.listWorkDesignApplicationActivities;
+  const started=Promise.withResolvers(), release=Promise.withResolvers();
+  client.listWorkDesignApplicationActivities=async()=>{
+    started.resolve();
+    await release.promise;
+    return list();
+  };
+  const earlier=read();
+  await started.promise;
+  reader.invalidateIntake();
+  client.listWorkDesignApplicationActivities=list;
+  assert.equal((await read()).handoff_total,1);
+  release.resolve();
+  await assert.rejects(earlier,{statusCode:409});
+  await read();
+  assert.equal(state.reads,2);
+  reader.invalidateIntake();
   await read();
   assert.equal(state.reads,3);
 });

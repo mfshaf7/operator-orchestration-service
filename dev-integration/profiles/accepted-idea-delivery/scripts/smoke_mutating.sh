@@ -26,6 +26,7 @@ with urlopen(sys.argv[1], timeout=10) as response:
         raise SystemExit(f"broker not ready: {payload}")
 PY
 
+export DELIVERY_ART_OPERATOR_CALLER_ID DELIVERY_ART_OPERATOR_CALLER_SECRET
 python3 - \
   "http://127.0.0.1:${BROKER_LOCAL_PORT}" \
   "$(openproject_operator_url)" \
@@ -38,6 +39,7 @@ python3 - \
   "${BROKER_CALLER_ID}" \
   "${PROFILE_ID}" <<'PY'
 import json
+import os
 import pathlib
 import re
 import sys
@@ -200,24 +202,30 @@ project_status, delivery_project = request_json(
 if project_status != 200 or delivery_project.get("identifier") != "workspace-delivery-art":
     raise SystemExit(f"Delivery project verification failed: {delivery_project}")
 
-consume_status, consume = request_json(
-    f"{broker_base}/v1/ideas/{idea_id}/consume",
-    method="POST",
-    body={
-        "operator": {
-            "id": f"devint-{profile_id}",
-            "handle": "mfshaf7",
-        },
-        "input": {
-            "target_pi": "PI-2026-02",
-        },
-    },
-    headers=broker_headers(caller_secret, caller_id),
+actor=os.environ["DELIVERY_ART_OPERATOR_CALLER_ID"]
+intake_headers=broker_headers(os.environ["DELIVERY_ART_OPERATOR_CALLER_SECRET"],actor)
+intake_headers["x-oos-operator-id"]=actor
+sent_status, sent = request_json(
+    f"{broker_base}/v1/ideas/{idea_id}/consume", method="POST",
+    body={"operator":{"id":actor},"input":{"target_pi":"PI-2026-02"}},
+    headers=intake_headers,
 )
-if consume_status != 200:
-    raise SystemExit(f"Consume failed: {consume}")
-
-delivery_ref = consume.get("delivery_ref")
+if sent_status != 202 or sent.get("status")!="pending" or sent.get("target_ref") is not None:
+    raise SystemExit("Submission did not wait for Intake review")
+status, before = request_json(
+    f"{openproject_base}/api/v3/work_packages/{idea_id.split('-')[-1]}",
+    headers=bearer_headers(token, openproject_host_header),
+)
+if status!=200 or read_custom_field(before,backlog_fields["Delivery Ref"]):
+    raise SystemExit("Unexpected source backlink before acceptance")
+# Explicit test decision for the disposable idea created by this mutating smoke.
+consume_status, consume = request_json(
+    f"{broker_base}/v1/delivery-intake/decisions", method="POST",
+    body={"id":sent["id"],"action":"accept"}, headers=intake_headers,
+)
+if consume_status!=200 or consume.get("status")!="accepted":
+    raise SystemExit("Intake could not confirm acceptance")
+delivery_ref=consume.get("target_ref")
 if not isinstance(delivery_ref, str) or not delivery_ref.startswith("openproject://work_packages/"):
     raise SystemExit(f"Consume response did not include a delivery ref: {consume}")
 

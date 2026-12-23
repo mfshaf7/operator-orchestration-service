@@ -142,7 +142,6 @@ export function createRuntime({
         fetchImpl,
       })
     : null;
-  const ideaService = createIdeaService({ openProjectClient, audit });
   const prototypeDeliveryIngressAdapter = createPrototypeDeliveryIngressAdapter({
     openProjectClient,
   });
@@ -168,6 +167,7 @@ export function createRuntime({
     },
     requireRepositoryReady: input => createRepositoryUseReadiness({catalogService, inventoryService: workspaceInventoryService, custodyService: repositoryCustodyService})(input),
   });
+  const ideaService = createIdeaService({ openProjectClient, audit, verifyRepositoryForUse:proposalWorkflowService.verifyRepositoryForUse });
   const wgcfDeliveryArtReadinessClient = createWgcfDeliveryArtReadinessClient({
     baseUrl: config.wgcf.deliveryArtBaseUrl,
     callerId: config.wgcf.deliveryArtCallerId,
@@ -448,6 +448,7 @@ export function createRuntime({
   });
   const app = createApp({
     membershipService,
+    intakeReviewRoot: env.OOS_ART_WORK_STATE_ROOT ? path.join(deliveryArtWorkStateRoot(env), "delivery-intake-requests") : null,
     intakeRoot: env.OOS_ART_WORK_STATE_ROOT ? path.join(deliveryArtWorkStateRoot(env), "delivery-intake-register") : null,
     savedWorkService: env.OOS_ART_WORK_STATE_ROOT ? createSavedWorkStore({ root: path.join(deliveryArtWorkStateRoot(env), "operator-saved-work") }) : null,
     agentConsoleService,
